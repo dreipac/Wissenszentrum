@@ -1,0 +1,55 @@
+/* Griff am Rand einer Leiste: unsichtbar, bis man darüberfährt */
+.resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 30;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.resize-handle.right {
+  right: -5px;
+}
+
+.resize-handle.left {
+  left: -5px;
+}
+
+.resize-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--accent);
+  opacity: 0;
+  transition: opacity 0.15s 0.1s;
+}
+
+.resize-handle:hover::after,
+.resize-handle:focus-visible::after,
+.resize-handle.dragging::after {
+  opacity: 0.7;
+}
+
+.resize-handle.dragging::after {
+  opacity: 1;
+  transition-delay: 0s;
+}
+
+/* Während des Ziehens: überall der Ziehzeiger, kein Markieren von Text, kein Hängenbleiben an Animationen */
+html.resizing,
+html.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+html.resizing .assistant,
+html.resizing .plan {
+  transition: none !important;
+}

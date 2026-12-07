@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.7.0 (07.12.2026)
+
+- Assistent, Pläne: Pläne mit Schritten, die du und der Assistent gemeinsam abarbeiten. Im Chat eines Projekts legt der Assistent auf Wunsch einen Plan an (zum Beispiel einen Lernplan); er erscheint als Entwurf in einem Panel am rechten Rand der großen Ansicht, mit Ziel, Fortschrittsbalken und den Schritten (Beschreibung und „Erledigt, wenn …“ je Schritt). Du siehst ihn durch, änderst, verschiebst, ergänzt oder löschst Schritte und startest ihn. Danach arbeitet der Assistent nur am aktuellen Schritt, mit dir in kleinen Teilen, und hakt ihn selbst ab, wenn sein Kriterium erreicht ist (mit einem kurzen Ergebnis, auf dem der nächste Schritt aufbaut). Den nächsten Schritt beginnt er erst, wenn du weitermachen willst („Weiter mit Schritt n“); am Ende kann das Ergebnis als Seite in der Dokumentation abgelegt werden. Pläne gehören zu einem Projekt, werden mit der Datenbank synchronisiert und stehen in der Projektübersicht (Karte „Pläne“ mit Fortschritt). Neue Datenbankversion 23: auf allen Rechnern muss dieselbe oder eine neuere Version der App laufen.
+- Assistent, Gedächtnis: Der Assistent merkt sich, was er gelesen hat (Seiten, Notizen, Aufgaben, Termine), samt Stand („zuletzt geändert“). Bei jeder neuen Frage vergleicht die App den Stand mit den Daten: Unverändertes muss er nicht neu lesen, Geändertes liest er neu, Gelöschtes weiß er. Der Verlauf umfasst jetzt bis zu 40 Nachrichten: die acht jüngsten ausführlich, ältere gekürzt, noch ältere als Stichpunkte.
+- Assistent, Anzeige: Tabellen und Codeblöcke in den Antworten erscheinen als Tabelle und als Karte mit Sprache und „Kopieren“-Knopf; dazu Zitate und Trennlinien.
+- Oberfläche: Das Plan-Panel, die Chat-Leiste des Assistenten, der Seitenbaum der Dokumentation und die Notizenliste lassen sich am Rand mit der Maus breiter und schmaler ziehen. Die Breite bleibt gemerkt, ein Doppelklick stellt sie zurück, die Pfeiltasten gehen auch.
+
 ## 1.6.3 (23.11.2026)
 
 - Tabellen und Code Block

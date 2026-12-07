@@ -9,7 +9,7 @@
 use crate::claude_code::{self, RunSpec};
 use crate::db::Db;
 use crate::mcp::{self, McpServer, ToolResult};
-use crate::{chatfiles, docbuild, dochtml, docs, events, files, notes, profile, projects, tasks, trading};
+use crate::{chatfiles, docbuild, dochtml, docs, events, files, notes, plans, profile, projects, tasks, trading};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -38,10 +38,24 @@ const ESCALATE_AFTER_ERRORS: usize = 3;
 const MAX_ROUNDS: u32 = 40;
 /// So viele Schritte darf ein Arbeitsplan haben
 const MAX_PLAN_ITEMS: usize = 12;
-/// So viele frühere Nachrichten des Gesprächs gehen in die Eingabe
-const MAX_HISTORY: usize = 20;
-/// Längster Text einer früheren Nachricht in der Eingabe (Zeichen): ältere Antworten müssen nicht vollständig mit
+/// So viele frühere Nachrichten des Gesprächs gehen in die Eingabe (die jüngsten ausführlich, die davor gekürzt)
+const MAX_HISTORY: usize = 40;
+/// So viele der jüngsten Nachrichten bleiben ausführlich
+const RECENT_TURNS: usize = 8;
+/// Längster Text einer der jüngsten Nachrichten in der Eingabe (Zeichen)
 const MAX_TURN_CHARS: usize = 6_000;
+/// Längster Text einer älteren Nachricht im Verlauf (Zeichen)
+const OLDER_TURN_CHARS: usize = 1_200;
+/// Nachrichten vor dem Fenster erscheinen nur als Stichpunkte: so viele, so lang, und insgesamt höchstens so viele Zeichen
+const DIGEST_TURNS: usize = 40;
+const DIGEST_LINE_CHARS: usize = 150;
+const DIGEST_TOTAL_CHARS: usize = 5_000;
+/// So viel Text einer gelesenen Seite oder Notiz bleibt im Verlauf (Zeichen)
+const READ_EXCERPT_CHARS: usize = 3_000;
+/// So viele gelesene Einträge merkt sich eine Antwort, und so viele erscheinen in der Eingabe
+const MAX_READS: usize = 40;
+/// Der Text gelesener Einträge in der Eingabe: insgesamt höchstens so viele Zeichen, die neuesten zuerst
+const READ_BUDGET_CHARS: usize = 20_000;
 /// Längster Text, den ein Werkzeug von einer Seite oder Notiz zurückgibt (Zeichen)
 const MAX_TEXT: usize = 30_000;
 
@@ -210,6 +224,28 @@ pub struct ChatTurn {
     /// Bei Antworten des Assistenten: welches Modell geantwortet hat (für „Auto“: eine Sonnet-Arbeit läuft weiter)
     #[serde(default)]
     pub model: Option<String>,
+    /// Bei Antworten des Assistenten: was er dabei gelesen hat, mit dem Stand beim Lesen
+    #[serde(default)]
+    pub reads: Vec<ReadItem>,
+}
+
+/// Etwas, das der Assistent gelesen hat, mit dem Stand beim Lesen (`stamp` ist der Wert `updated_at` in der Datenbank).
+/// Bei der nächsten Frage vergleicht die App den Stand mit den Daten: Ist er gleich, gilt das Gelesene noch und muss nicht
+/// neu gelesen werden; sonst weiß der Assistent, dass er neu lesen soll.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadItem {
+    /// "doc", "note", "task" oder "event"
+    pub kind: String,
+    pub id: i64,
+    pub title: String,
+    pub stamp: String,
+    /// Der gelesene Inhalt, gekürzt (bei Aufgaben und Terminen eine kurze Zeile)
+    #[serde(default)]
+    pub excerpt: String,
+    /// Der Inhalt war länger als der Auszug
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -229,6 +265,8 @@ pub struct ChatResult {
     pub steps: Vec<String>,
     /// Seiten und Notizen, die er gelesen hat
     pub sources: Vec<Source>,
+    /// Alles, was er gelesen hat (Seiten, Notizen, Aufgaben, Termine) mit dem Stand beim Lesen: Grundlage für die nächste Frage
+    pub reads: Vec<ReadItem>,
     /// Termine, die er vorschlägt; eingetragen werden sie erst, wenn die Person sie bestätigt
     pub proposals: Vec<EventProposal>,
     /// Termine, deren Löschen er vorschlägt; gelöscht wird erst, wenn die Person bestätigt
@@ -274,6 +312,8 @@ pub enum Progress {
     Thought { text: String },
     /// Die Arbeit beginnt von vorn (zum Beispiel mit Sonnet): bisher gestreamter Text gilt nicht mehr
     Restart,
+    /// Ein Plan der Person (Schritte, die ihr gemeinsam abarbeitet) hat sich geändert: das Panel lädt ihn neu
+    Workplan,
 }
 
 /// Prüft die Liste, die der Assistent als Plan schickt.
@@ -533,6 +573,15 @@ Wann du etwas vorschlägst:\n\
 - Prüfe vorher mit list_events, ob sich der Zeitraum mit einem bestehenden Termin überschneidet, wenn es für die Person wichtig sein könnte.\n\
 - Schreib danach in ein bis zwei Sätzen, was du vorgeschlagen hast, und dass die Person es bestätigen muss. Behaupte nie, etwas sei schon eingetragen, angelegt, geändert, abgehakt oder gelöscht.\n\
 - Notizen kannst du weder anlegen noch ändern oder löschen, Seiten der Dokumentation nur wie oben beschrieben ändern und nie löschen. Bei Aufgaben, Terminen und neuen Seiten nur das, was oben beschrieben ist. Wenn die Person etwas anderes will, liefere einen fertigen Text, den sie selbst einfügt.\n\n\
+Pläne zum gemeinsamen Abarbeiten (create_workplan, start_step, complete_step, add_step):\n\
+- Will die Person einen Plan, den ihr Schritt für Schritt zusammen abarbeitet (Lernplan, Aufbau eines Projekts, Vorbereitung), und der Chat ist in einem Projekt, legst du ihn mit create_workplan an. Frag vorher höchstens zwei, drei Dinge, die du wirklich brauchst (Ziel, Vorwissen, Zeit). Mach 4 bis 10 Schritte, jeder mit kurzem Titel, einer Beschreibung und einem Kriterium, woran man ihn als erledigt erkennt.\n\
+- Der Plan ist zuerst ein Entwurf. Die Person sieht ihn im Panel rechts, ändert ihn und startet ihn selbst. Schreib danach nur ein, zwei Sätze dazu und wiederhole die Schritte nicht im Chat. Arbeite erst an den Schritten, wenn der Plan läuft.\n\
+- Ist ein Schritt AKTUELL, arbeitet ihr nur an ihm, gemeinsam und in kleinen Teilen: erklär, stell eine Frage, gib eine Übung oder erledige etwas mit der Person, statt alles auf einmal zu liefern. Hak ihn mit complete_step ab, sobald sein Kriterium auf Grund dessen erreicht ist, was die Person gesagt oder gezeigt hat, und halt in ein bis drei Sätzen fest, was herauskam. Hak nie ab, ohne dass es belegt ist.\n\
+- Nach dem Abhaken sagst du kurz, was erreicht ist und was als Nächstes kommt, und wartest. Den nächsten Schritt beginnst du mit start_step erst, wenn die Person weitermachen will („weiter“, „Schritt 2“). Zeigt sich, dass ein Schritt fehlt, ergänzt du ihn mit add_step und sagst es.\n\
+- Diese Schritte sind etwas anderes als Aufgaben mit Datum (propose_task) und als dein eigener Arbeitsplan (update_plan). Leg aus einem Plan nur dann Aufgaben oder Termine an, wenn die Person es ausdrücklich will.\n\n\
+Was du schon gelesen hast:\n\
+- Steht am Anfang der Eingabe „Was du in diesem Gespräch schon gelesen hast“, hat die App den Stand mit den Daten verglichen. Was dort „unverändert“ ist, gilt noch: nutze den mitgelieferten Text und lies es nicht noch einmal. Bei „GEÄNDERT“ lies neu, bevor du dich darauf stützt; „GELÖSCHT“ gibt es nicht mehr. Ist nichts davon zu sehen, oder fehlt, was du brauchst, lies selbst nach.\n\
+- Ein „unverändert“ gilt nur für den einen Eintrag. Eine Frage nach allen Aufgaben oder Terminen beantwortest du mit einer frisch gelesenen Liste, weil neue Einträge dort nicht stehen.\n\n\
 Arbeitsweise:\n\
 - Rate nie, sondern schlage nach. Für den aktuellen Stand nutze list_tasks und list_events. Bei Fragen zur Vorbereitung auf einen Termin zeigt list_events, wie weit die Aufgaben am Termin sind und welche noch offen sind.\n\
 - Bei einem Thema oder Projekt suche zuerst mit search (probiere mehrere Stichworte und Schreibweisen) oder sieh dir list_doc_tree an, \
@@ -559,26 +608,53 @@ struct Input {
     files: Vec<(String, Vec<u8>)>,
 }
 
-fn clip_turn(text: &str) -> String {
+fn clip_to(text: &str, max: usize) -> String {
     let text = text.trim();
-    if text.chars().count() <= MAX_TURN_CHARS {
+    if text.chars().count() <= max {
         return text.to_string();
     }
-    let cut: String = text.chars().take(MAX_TURN_CHARS).collect();
+    let cut: String = text.chars().take(max).collect();
     format!("{cut} […]")
 }
 
-/// Baut die Eingabe aus dem Verlauf: die früheren Nachrichten als Gespräch, darunter die neue Frage. Dateien, die an einer
-/// Nachricht hängen, werden für den Arbeitsordner bereitgestellt und in der Eingabe mit Namen und `file_id` genannt. Das Budget
-/// für Dateien geht von der neuesten Nachricht rückwärts: ist es knapp, weichen die ältesten zuerst (sie bleiben mit Namen und
-/// `file_id` sichtbar, damit sie sich trotzdem ablegen lassen).
-fn build_input(conn: &Connection, history: &[ChatTurn]) -> Result<Input, String> {
-    let turns: Vec<&ChatTurn> = history
+/// Stichpunkte zu den Nachrichten vor dem Fenster: je Nachricht eine kurze Zeile, damit der Faden nicht abreißt.
+fn digest_of(older: &[&ChatTurn]) -> String {
+    let mut lines: Vec<String> = older
         .iter()
-        .skip(history.len().saturating_sub(MAX_HISTORY))
-        .filter(|t| (t.role == "user" || t.role == "assistant") && (!t.text.trim().is_empty() || (t.role == "user" && !t.files.is_empty())))
-        .skip_while(|t| t.role != "user")
+        .filter(|t| (t.role == "user" || t.role == "assistant") && !t.text.trim().is_empty())
+        .map(|t| {
+            let flat = t.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("- {}: {}", if t.role == "user" { "Person" } else { "Assistent" }, trunc(&flat, DIGEST_LINE_CHARS))
+        })
         .collect();
+    // Die jüngsten Zeilen zählen, solange Platz ist
+    let mut total = 0;
+    let mut keep = 0;
+    for line in lines.iter().rev().take(DIGEST_TURNS) {
+        total += line.chars().count() + 1;
+        if total > DIGEST_TOTAL_CHARS {
+            break;
+        }
+        keep += 1;
+    }
+    let skip = lines.len() - keep;
+    lines.drain(..skip);
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("Früher im Gespräch (nur Stichpunkte, die älteren Nachrichten sind gekürzt):\n{}\n\n", lines.join("\n"))
+}
+
+/// Baut die Eingabe aus dem Verlauf: oben, was der Assistent schon gelesen hat (mit dem Vergleich zum jetzigen Stand), dann die
+/// früheren Nachrichten als Gespräch, darunter die neue Frage. Die jüngsten Nachrichten stehen ausführlich, ältere gekürzt, noch
+/// ältere als Stichpunkte. Dateien, die an einer Nachricht hängen, werden für den Arbeitsordner bereitgestellt und in der Eingabe
+/// mit Namen und `file_id` genannt. Das Budget für Dateien geht von der neuesten Nachricht rückwärts: ist es knapp, weichen die
+/// ältesten zuerst (sie bleiben mit Namen und `file_id` sichtbar, damit sie sich trotzdem ablegen lassen).
+fn build_input(conn: &Connection, history: &[ChatTurn]) -> Result<Input, String> {
+    let split = history.len().saturating_sub(MAX_HISTORY);
+    let usable = |t: &&ChatTurn| (t.role == "user" || t.role == "assistant") && (!t.text.trim().is_empty() || (t.role == "user" && !t.files.is_empty()));
+    let older: Vec<&ChatTurn> = history[..split].iter().filter(usable).collect();
+    let turns: Vec<&ChatTurn> = history[split..].iter().filter(usable).skip_while(|t| t.role != "user").collect();
     if turns.last().map(|t| t.role != "user").unwrap_or(true) {
         return Err("Es fehlt eine Frage.".into());
     }
@@ -608,31 +684,116 @@ fn build_input(conn: &Connection, history: &[ChatTurn]) -> Result<Input, String>
         .collect();
     prepared.reverse();
 
-    let render = |turn: &ChatTurn, files: &[chatfiles::Prepared]| -> String {
+    let last = turns.len() - 1;
+    let render = |index: usize, turn: &ChatTurn, files: &[chatfiles::Prepared]| -> String {
         let mut part = String::new();
         for file in files {
             part.push_str(&file.description);
             part.push('\n');
         }
-        part.push_str(&clip_turn(&turn.text));
+        // Die jüngsten Nachrichten ganz, ältere gekürzt: so reicht der Platz für ein längeres Gespräch
+        let limit = if last - index < RECENT_TURNS { MAX_TURN_CHARS } else { OLDER_TURN_CHARS };
+        part.push_str(&clip_to(&turn.text, limit));
         part
     };
 
-    let last = turns.len() - 1;
     let mut prompt = String::new();
+    if last > 0 || !older.is_empty() {
+        // Gelesenes aus den Antworten des Fensters; das Jüngste steht zuletzt und gewinnt
+        let reads: Vec<ReadItem> = turns[..last].iter().filter(|t| t.role == "assistant").flat_map(|t| t.reads.iter().cloned()).collect();
+        prompt.push_str(&render_reads(conn, &reads));
+        prompt.push_str(&digest_of(&older));
+    }
     if last > 0 {
         prompt.push_str("Bisheriges Gespräch (die älteste Nachricht zuerst):\n\n");
         for (i, turn) in turns[..last].iter().enumerate() {
             prompt.push_str(if turn.role == "user" { "[Person]\n" } else { "[Assistent]\n" });
-            prompt.push_str(&render(turn, &prepared[i]));
+            prompt.push_str(&render(i, turn, &prepared[i]));
             prompt.push_str("\n\n");
         }
+    }
+    if !prompt.is_empty() {
         prompt.push_str("---\nNeue Nachricht der Person, darauf antwortest du:\n\n");
     }
-    prompt.push_str(&render(turns[last], &prepared[last]));
+    prompt.push_str(&render(last, turns[last], &prepared[last]));
 
     let files = prepared.into_iter().flatten().filter_map(|p| p.file).collect();
     Ok(Input { prompt, files })
+}
+
+/// Ein Plan für Claude: Stand und ids der Schritte.
+fn workplan_json(plan: &plans::Plan) -> Value {
+    json!({
+        "id": plan.id,
+        "title": plan.title,
+        "goal": plan.goal,
+        "status": plan.status,
+        "steps": plan.steps.iter().map(|s| json!({ "id": s.id, "title": s.title, "status": s.status })).collect::<Vec<_>>(),
+    })
+}
+
+/// Der Abschnitt „Arbeitsplan“ am Anfang der Eingabe: wo ihr steht, mit den ids der Schritte. Erledigte Schritte bringen ihr
+/// Ergebnis mit, der aktuelle und der nächste ihre Beschreibung. Abgeschlossene Pläne und fremde Pläne erscheinen nicht.
+fn render_workplan(conn: &Connection, plan_id: i64, project_id: i64) -> String {
+    let Ok(plan) = plans::get(conn, plan_id) else { return String::new() };
+    if plan.project_id != project_id || plan.status == plans::DONE {
+        return String::new();
+    }
+    let project = projects::get(conn, project_id).map(|p| p.name).unwrap_or_default();
+    let draft = plan.status == plans::DRAFT;
+    let current = plans::current_step(&plan).map(|s| s.id);
+    let mut lines = vec![format!(
+        "Arbeitsplan im Projekt „{project}“: „{}“ (plan_id {}, {}).",
+        plan.title,
+        plan.id,
+        if draft { "Entwurf" } else { "läuft" }
+    )];
+    if !plan.goal.is_empty() {
+        lines.push(format!("Ziel: {}", plan.goal));
+    }
+    for (i, s) in plan.steps.iter().enumerate() {
+        let state = match s.status.as_str() {
+            "done" => "erledigt",
+            "skipped" => "übersprungen",
+            "active" => "AKTUELL",
+            _ => "offen",
+        };
+        let mut line = format!("{}. {state}: {} (step_id {})", i + 1, s.title, s.id);
+        if matches!(s.status.as_str(), "done" | "skipped") && !s.result.is_empty() {
+            line.push_str(&format!(". Ergebnis: {}", s.result));
+        }
+        if Some(s.id) == current {
+            if !s.detail.is_empty() {
+                line.push_str(&format!(". Aufgabe: {}", s.detail));
+            }
+            if !s.criterion.is_empty() {
+                line.push_str(&format!(". Erledigt, wenn: {}", s.criterion));
+            }
+        }
+        lines.push(line);
+    }
+    lines.push(if draft {
+        "Der Plan ist noch ein Entwurf: die Person sieht ihn im Panel rechts und startet ihn selbst. Arbeite nicht an den Schritten, bevor er läuft. Änderungswünsche setzt du mit add_step um oder erklärst sie der Person.".to_string()
+    } else if plan.steps.iter().any(|s| s.status == "active") {
+        "Ein Schritt ist aktuell: arbeite mit der Person daran und hak ihn mit complete_step ab, wenn sein Kriterium erreicht ist.".to_string()
+    } else {
+        "Kein Schritt ist aktuell. Will die Person weitermachen, beginnst du den nächsten offenen Schritt mit start_step.".to_string()
+    });
+    format!("{}\n\n", lines.join("\n"))
+}
+
+/// Setzt einen Abschnitt vor die Eingabe. Steht dort nur die Frage, kommt ihre Kennzeichnung dazu, damit klar ist, worauf sich
+/// die Antwort bezieht.
+fn with_block(block: &str, prompt: &str) -> String {
+    const MARKER: &str = "Neue Nachricht der Person, darauf antwortest du:";
+    if block.is_empty() {
+        return prompt.to_string();
+    }
+    if prompt.contains(MARKER) {
+        // Der Plan steht vor allem anderen, auch vor dem Gelesenen
+        return format!("{block}{prompt}");
+    }
+    format!("{block}---\n{MARKER}\n\n{prompt}")
 }
 
 /// Die Person hat „Stopp“ gedrückt: Claude Code wird beendet, und die Antwort liefert, was bis dahin da ist.
@@ -653,6 +814,7 @@ type OnStep = Arc<dyn Fn(Progress) + Send + Sync>;
 struct Collector {
     steps: Vec<String>,
     sources: Vec<Source>,
+    reads: Vec<ReadItem>,
     proposals: Vec<EventProposal>,
     deletions: Vec<EventDeletion>,
     tasks: Vec<TaskProposal>,
@@ -667,6 +829,8 @@ struct Collector {
     clock: String,
     /// Ohne Zielangabe kommen neue Seiten in den Bereich des Projekts
     default_parent: Option<i64>,
+    /// Das Projekt des Chats: nur in einem Projekt lassen sich Pläne anlegen und ändern
+    project_id: Option<i64>,
     on_step: OnStep,
     /// Der Arbeitsordner von Claude Code: dort legt `read_file` Bilder und PDF zum Lesen ab
     work_dir: Option<std::path::PathBuf>,
@@ -677,6 +841,7 @@ impl Collector {
         Collector {
             steps: Vec::new(),
             sources: Vec::new(),
+            reads: Vec::new(),
             proposals: Vec::new(),
             deletions: Vec::new(),
             tasks: Vec::new(),
@@ -689,9 +854,16 @@ impl Collector {
             today: today.to_string(),
             clock: clock.to_string(),
             default_parent,
+            project_id: None,
             on_step,
             work_dir: None,
         }
+    }
+
+    /// Mit dem Projekt des Chats (ohne es lassen sich keine Pläne anlegen)
+    fn in_project(mut self, project_id: Option<i64>) -> Self {
+        self.project_id = project_id;
+        self
     }
 
     /// Mit dem Arbeitsordner von Claude Code (ohne ihn kann `read_file` Bilder und PDF nicht bereitstellen)
@@ -739,6 +911,81 @@ impl Collector {
         }
     }
 
+    /// Die Werkzeuge für Pläne. Anders als alle anderen ändern sie Daten, ohne zu fragen: die Person sieht jede Änderung live im
+    /// Panel und kann sie dort zurücknehmen. Ein Plan lässt sich nur im Projekt des Chats ändern.
+    fn workplan_tool(&self, conn: &Connection, name: &str, input: &Value) -> Outcome {
+        const STEP: &str = "Plan geändert";
+        let Some(project_id) = self.project_id else {
+            return Outcome::fail(STEP, "Pläne gehören zu einem Projekt. Bitte die Person, den Chat in einem Projekt zu führen (große Ansicht, links ein Projekt wählen).");
+        };
+        let own = |plan: plans::Plan| -> Result<plans::Plan, Outcome> {
+            if plan.project_id == project_id {
+                Ok(plan)
+            } else {
+                Err(Outcome::fail(STEP, "Dieser Plan gehört zu einem anderen Projekt."))
+            }
+        };
+        let summary = |plan: &plans::Plan| workplan_json(plan);
+        let step_input = |v: &Value| plans::StepInput { title: v["title"].as_str().unwrap_or("").to_string(), detail: v["detail"].as_str().unwrap_or("").to_string(), criterion: v["criterion"].as_str().unwrap_or("").to_string() };
+
+        match name {
+            "create_workplan" => {
+                let steps: Vec<plans::StepInput> = input["steps"].as_array().map(|a| a.iter().map(step_input).collect()).unwrap_or_default();
+                match plans::create(conn, project_id, input["title"].as_str().unwrap_or(""), input["goal"].as_str().unwrap_or(""), &steps) {
+                    Ok(plan) => Outcome::ok(
+                        format!("Plan „{}“ angelegt", trunc(&plan.title, 40)),
+                        json!({ "plan": summary(&plan), "hinweis": "Der Plan ist ein Entwurf. Die Person sieht ihn im Panel rechts, ändert ihn und startet ihn selbst. Sag ihr das kurz und arbeite erst an den Schritten, wenn er gestartet ist." }),
+                    ),
+                    Err(e) => Outcome::fail(STEP, e),
+                }
+            }
+            "start_step" | "complete_step" => {
+                let Some(step_id) = input["step_id"].as_i64() else {
+                    return Outcome::fail(STEP, "Die step_id fehlt. Sie steht im Plan am Anfang der Eingabe.");
+                };
+                let plan = match plans::plan_of_step(conn, step_id).map_err(|e| Outcome::fail(STEP, e)).and_then(own) {
+                    Ok(p) => p,
+                    Err(o) => return o,
+                };
+                let title = plan.steps.iter().find(|s| s.id == step_id).map(|s| s.title.clone()).unwrap_or_default();
+                let (status, result, label) = if name == "start_step" {
+                    ("active", String::new(), format!("Schritt „{}“ begonnen", trunc(&title, 40)))
+                } else if input["skipped"].as_bool().unwrap_or(false) {
+                    ("skipped", input["result"].as_str().unwrap_or("").to_string(), format!("Schritt „{}“ übersprungen", trunc(&title, 40)))
+                } else {
+                    ("done", input["result"].as_str().unwrap_or("").to_string(), format!("Schritt „{}“ erledigt", trunc(&title, 40)))
+                };
+                match plans::set_step_status(conn, step_id, status, &result) {
+                    Ok(plan) => {
+                        let hint = if name == "start_step" {
+                            "Arbeite jetzt mit der Person an diesem Schritt.".to_string()
+                        } else if plan.status == plans::DONE {
+                            "Der Plan ist abgeschlossen. Fass kurz zusammen, was entstanden ist, und biete an, das Ergebnis als Seite in der Dokumentation abzulegen.".to_string()
+                        } else {
+                            "Schreib kurz, was erreicht ist, und nenne den nächsten Schritt. Beginne ihn nicht von selbst: die Person sagt, wann es weitergeht.".to_string()
+                        };
+                        Outcome::ok(label, json!({ "plan": summary(&plan), "hinweis": hint }))
+                    }
+                    Err(e) => Outcome::fail(STEP, e),
+                }
+            }
+            _ => {
+                // add_step
+                let Some(plan_id) = input["plan_id"].as_i64() else {
+                    return Outcome::fail(STEP, "Die plan_id fehlt. Sie steht im Plan am Anfang der Eingabe.");
+                };
+                if let Err(o) = plans::get(conn, plan_id).map_err(|e| Outcome::fail(STEP, e)).and_then(own) {
+                    return o;
+                }
+                let step = step_input(input);
+                match plans::add_step(conn, plan_id, input["after_step_id"].as_i64(), &step) {
+                    Ok(plan) => Outcome::ok(format!("Schritt „{}“ ergänzt", trunc(&step.title, 40)), json!({ "plan": summary(&plan) })),
+                    Err(e) => Outcome::fail(STEP, e),
+                }
+            }
+        }
+    }
+
     fn pending(&self) -> usize {
         self.proposals.len() + self.deletions.len() + self.tasks.len() + self.actions.len() + self.docs.len() + self.doc_edits.len()
     }
@@ -766,6 +1013,13 @@ impl Collector {
             }
         } else if name == "read_file" {
             self.read_file(conn, &tool_input)
+        } else if matches!(name, "create_workplan" | "start_step" | "complete_step" | "add_step") {
+            let outcome = self.workplan_tool(conn, name, &tool_input);
+            // Das Panel soll den neuen Stand sofort zeigen
+            if !outcome.is_error {
+                (self.on_step)(Progress::Workplan);
+            }
+            outcome
         } else if name == "extend_docs_proposal" {
             match extend_proposal(conn, self.docs.last_mut(), &tool_input) {
                 Ok(value) => Outcome::ok("Vorschlag erweitert", value),
@@ -821,6 +1075,15 @@ impl Collector {
                 self.sources.push(source);
             }
         }
+        for read in outcome.reads.drain(..) {
+            // Wer denselben Eintrag noch einmal liest, ersetzt den älteren Stand
+            self.reads.retain(|r| !(r.kind == read.kind && r.id == read.id));
+            self.reads.push(read);
+        }
+        if self.reads.len() > MAX_READS {
+            let extra = self.reads.len() - MAX_READS;
+            self.reads.drain(..extra);
+        }
         if outcome.is_error {
             self.tool_errors += 1;
         }
@@ -851,6 +1114,7 @@ impl Collector {
             text,
             steps: self.steps,
             sources: self.sources,
+            reads: self.reads,
             proposals: self.proposals,
             deletions: self.deletions,
             tasks: self.tasks,
@@ -900,6 +1164,7 @@ pub async fn assistant_ask(
     now_label: String,
     time: String,
     project_id: Option<i64>,
+    plan_id: Option<i64>,
     on_step: Channel<Progress>,
 ) -> Result<ChatResult, String> {
     CANCEL.store(false, Ordering::SeqCst);
@@ -909,7 +1174,11 @@ pub async fn assistant_ask(
         let name = profile::read_profile(&conn)?.map(|p| p.first_name).unwrap_or_else(|| "dir".to_string());
         // Ein Projekt, das es nicht mehr gibt, gilt als nicht gewählt
         let project = project_id.and_then(|id| projects::get(&conn, id).ok()).map(|p| (project_context(&conn, &p), p.doc_id));
-        (mode, name, project, configured_path(&conn), build_input(&conn, &history)?)
+        let mut input = build_input(&conn, &history)?;
+        // Der Plan, an dem die Person gerade arbeitet, steht ganz oben in der Eingabe (nur aus dem Projekt des Chats)
+        let block = project_id.zip(plan_id).map(|(project, plan)| render_workplan(&conn, plan, project)).unwrap_or_default();
+        input.prompt = with_block(&block, &input.prompt);
+        (mode, name, project, configured_path(&conn), input)
     };
     let program = claude_code::find(Some(&configured)).ok_or_else(not_found_message)?;
     let system = system_prompt(&name, &now_label, project.as_ref().map(|(text, _)| text.as_str()));
@@ -928,7 +1197,7 @@ pub async fn assistant_ask(
             }
         })
     };
-    let run = Run { program: &program, system: &system, input: &input, today: &today, clock: &time, default_parent, on_step, with_conn };
+    let run = Run { program: &program, system: &system, input: &input, today: &today, clock: &time, default_parent, project_id, on_step, with_conn };
     converse_routed(&run, first_model, mode == AUTO).await
 }
 
@@ -940,6 +1209,8 @@ struct Run<'a> {
     today: &'a str,
     clock: &'a str,
     default_parent: Option<i64>,
+    /// Das Projekt des Chats
+    project_id: Option<i64>,
     on_step: OnStep,
     with_conn: WithConn,
 }
@@ -964,7 +1235,7 @@ async fn converse_routed(run: &Run<'_>, first_model: &str, auto: bool) -> Result
 async fn converse(run: &Run<'_>, model: &str, escalate_after: Option<usize>) -> Result<ChatResult, String> {
     // Der Ordner des Laufs gehört schon dem Sammler: Dateien, die der Assistent später öffnet, müssen dort liegen
     let dir = claude_code::RunDir::create()?;
-    let collector = Arc::new(Mutex::new(Collector::new(run.today, run.clock, run.default_parent, run.on_step.clone()).in_dir(dir.work())));
+    let collector = Arc::new(Mutex::new(Collector::new(run.today, run.clock, run.default_parent, run.on_step.clone()).in_dir(dir.work()).in_project(run.project_id)));
     let escalate = Arc::new(AtomicBool::new(false));
     let handler = tool_handler(collector.clone(), run.with_conn.clone(), escalate.clone(), escalate_after);
     let server = McpServer::start(mcp::mcp_tools(&tool_definitions()), handler)?;
@@ -1058,6 +1329,68 @@ fn tool_definitions() -> Value {
                     }
                 },
                 "required": ["items"]
+            }
+        },
+        {
+            "name": "create_workplan",
+            "description": "Legt für die Person einen Plan an, den ihr Schritt für Schritt gemeinsam abarbeitet (zum Beispiel einen Lernplan oder den Aufbau eines Projekts). Er ist zuerst ein Entwurf, den die Person im Panel rechts durchsieht, ändert und selbst startet. Nur wenn die Person einen solchen Plan will und sich der Chat in einem Projekt befindet. Nicht für den Arbeitsplan deiner eigenen Arbeit (dafür update_plan) und nicht für einzelne Aufgaben mit Datum (dafür propose_task).",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Kurzer Titel des Plans, zum Beispiel „Python für die Datenanalyse“" },
+                    "goal": { "type": "string", "description": "Das Ziel in ein bis zwei Sätzen" },
+                    "steps": {
+                        "type": "array",
+                        "description": "Die Schritte in der Reihenfolge der Arbeit (3 bis 10, höchstens 20)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string", "description": "Kurzer Titel des Schritts" },
+                                "detail": { "type": "string", "description": "Was in diesem Schritt geschieht (ein bis drei Sätze)" },
+                                "criterion": { "type": "string", "description": "Woran man erkennt, dass der Schritt erledigt ist" }
+                            },
+                            "required": ["title"]
+                        }
+                    }
+                },
+                "required": ["title", "steps"]
+            }
+        },
+        {
+            "name": "start_step",
+            "description": "Beginnt einen Schritt des Plans: er wird der aktuelle. Nur wenn die Person weitermachen will und der Plan gestartet ist. Die step_id steht im Plan am Anfang der Eingabe.",
+            "input_schema": {
+                "type": "object",
+                "properties": { "step_id": { "type": "integer", "description": "id des Schritts" } },
+                "required": ["step_id"]
+            }
+        },
+        {
+            "name": "complete_step",
+            "description": "Hakt einen Schritt des Plans ab, wenn sein Kriterium erreicht ist, und hält kurz fest, was herauskam. Danach wartest du, bis die Person weitermachen will: beginne den nächsten Schritt nicht von selbst.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "step_id": { "type": "integer", "description": "id des Schritts" },
+                    "result": { "type": "string", "description": "Was herauskam, in ein bis drei Sätzen (der nächste Schritt baut darauf auf)" },
+                    "skipped": { "type": "boolean", "description": "true = der Schritt entfällt, weil die Person ihn nicht braucht" }
+                },
+                "required": ["step_id", "result"]
+            }
+        },
+        {
+            "name": "add_step",
+            "description": "Fügt dem Plan einen Schritt hinzu, wenn sich beim Arbeiten zeigt, dass etwas fehlt. Nenne in after_step_id den Schritt davor, sonst kommt er ans Ende.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "plan_id": { "type": "integer", "description": "id des Plans" },
+                    "after_step_id": { "type": "integer", "description": "id des Schritts, nach dem der neue kommt" },
+                    "title": { "type": "string" },
+                    "detail": { "type": "string" },
+                    "criterion": { "type": "string" }
+                },
+                "required": ["plan_id", "title"]
             }
         },
         {
@@ -1311,6 +1644,8 @@ struct Outcome {
     /// Kurzer Hinweis für die Anzeige, z. B. „Aufgaben gelesen“
     step: String,
     source: Option<Source>,
+    /// Gelesene Einträge mit ihrem Stand (für den Verlauf)
+    reads: Vec<ReadItem>,
     /// Termin, den die Person noch bestätigen muss (nur bei propose_event)
     proposal: Option<EventProposal>,
     /// Termin, dessen Löschen die Person noch bestätigen muss (nur bei propose_delete_event)
@@ -1330,11 +1665,11 @@ struct Outcome {
 
 impl Outcome {
     fn ok(step: impl Into<String>, value: Value) -> Self {
-        Outcome { content: value.to_string(), step: step.into(), source: None, proposal: None, deletion: None, task: None, choice: None, action: None, docs: None, doc_edit: None, is_error: false }
+        Outcome { content: value.to_string(), step: step.into(), source: None, reads: Vec::new(), proposal: None, deletion: None, task: None, choice: None, action: None, docs: None, doc_edit: None, is_error: false }
     }
 
     fn fail(step: impl Into<String>, message: impl Into<String>) -> Self {
-        Outcome { content: message.into(), step: step.into(), source: None, proposal: None, deletion: None, task: None, choice: None, action: None, docs: None, doc_edit: None, is_error: true }
+        Outcome { content: message.into(), step: step.into(), source: None, reads: Vec::new(), proposal: None, deletion: None, task: None, choice: None, action: None, docs: None, doc_edit: None, is_error: true }
     }
 }
 
@@ -1441,6 +1776,130 @@ fn limit_arg(input: &Value, default: usize, max: usize) -> usize {
     input["limit"].as_u64().map(|n| n as usize).unwrap_or(default).clamp(1, max)
 }
 
+// --- Gelesenes und sein Stand -------------------------------------------------------------
+
+/// Gelesene Seite oder Notiz für den Verlauf: der Text gekürzt, mit dem Stand (`updated_at`) beim Lesen.
+fn read_text(kind: &str, id: i64, title: &str, stamp: &str, text: &str) -> ReadItem {
+    let text = text.trim();
+    ReadItem { kind: kind.into(), id, title: trunc(title, 80), stamp: stamp.into(), excerpt: trunc(text, READ_EXCERPT_CHARS), truncated: text.chars().count() > READ_EXCERPT_CHARS }
+}
+
+/// `updated_at` aller Einträge einer Tabelle (nur für feste Tabellennamen).
+fn stamps_of(conn: &Connection, table: &str) -> HashMap<i64, String> {
+    let sql = match table {
+        "tasks" => "SELECT id, updated_at FROM tasks",
+        "events" => "SELECT id, updated_at FROM events",
+        _ => return HashMap::new(),
+    };
+    let Ok(mut stmt) = conn.prepare(sql) else { return HashMap::new() };
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)));
+    match rows {
+        Ok(rows) => rows.flatten().collect(),
+        Err(_) => HashMap::new(),
+    }
+}
+
+/// Der Stand eines Eintrags jetzt; `None`, wenn es ihn nicht mehr gibt.
+fn current_stamp(conn: &Connection, kind: &str, id: i64) -> Option<String> {
+    let sql = match kind {
+        "doc" => "SELECT updated_at FROM doc_pages WHERE id = ?1",
+        "note" => "SELECT updated_at FROM notes WHERE id = ?1",
+        "task" => "SELECT updated_at FROM tasks WHERE id = ?1",
+        "event" => "SELECT updated_at FROM events WHERE id = ?1",
+        _ => return None,
+    };
+    conn.query_row(sql, rusqlite::params![id], |r| r.get::<_, String>(0)).ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ReadState {
+    Same,
+    Changed,
+    Gone,
+}
+
+/// Vergleicht den Stand beim Lesen mit dem Stand jetzt. Es zählt nur, ob der Wert gleich ist, nicht welcher später ist:
+/// so stört es nicht, wenn die Uhr eines anderen PCs nach dem Sync abweicht.
+fn read_state(conn: &Connection, item: &ReadItem) -> ReadState {
+    match current_stamp(conn, &item.kind, item.id) {
+        None => ReadState::Gone,
+        Some(now) if now == item.stamp => ReadState::Same,
+        Some(_) => ReadState::Changed,
+    }
+}
+
+fn read_label(kind: &str) -> &'static str {
+    match kind {
+        "doc" => "Seite",
+        "note" => "Notiz",
+        "task" => "Aufgabe",
+        "event" => "Termin",
+        _ => "Eintrag",
+    }
+}
+
+fn read_tool(kind: &str) -> &'static str {
+    match kind {
+        "doc" => "get_doc_page",
+        "note" => "get_note",
+        "task" => "list_tasks",
+        _ => "list_events",
+    }
+}
+
+/// Der Abschnitt der Eingabe „Was du schon gelesen hast“: je Eintrag, ob er seit dem Lesen unverändert, geändert oder gelöscht
+/// ist. Nur Unverändertes bringt seinen Text mit (die neuesten zuerst, solange das Budget reicht), denn nur das gilt noch.
+fn render_reads(conn: &Connection, reads: &[ReadItem]) -> String {
+    // Dieselbe Sache mehrfach gelesen: der jüngste Stand zählt
+    let mut latest: Vec<&ReadItem> = Vec::new();
+    for item in reads.iter().rev() {
+        if !latest.iter().any(|r| r.kind == item.kind && r.id == item.id) {
+            latest.push(item);
+        }
+    }
+    latest.truncate(MAX_READS);
+    if latest.is_empty() {
+        return String::new();
+    }
+    let states: Vec<ReadState> = latest.iter().map(|r| read_state(conn, r)).collect();
+
+    let mut budget = READ_BUDGET_CHARS;
+    let mut lines: Vec<String> = Vec::new();
+    for (item, state) in latest.iter().zip(&states) {
+        let head = format!("{} „{}“ (id {})", read_label(&item.kind), item.title.replace('\n', " "), item.id);
+        let line = match state {
+            ReadState::Gone => format!("- {head}: GELÖSCHT, gibt es nicht mehr"),
+            ReadState::Changed => format!("- {head}: GEÄNDERT seit dem Lesen, lies neu mit {} bevor du dich darauf stützt", read_tool(&item.kind)),
+            ReadState::Same => {
+                let text = item.excerpt.trim();
+                let cost = text.chars().count();
+                let long_form = matches!(item.kind.as_str(), "doc" | "note");
+                if text.is_empty() {
+                    format!("- {head}: unverändert")
+                } else if cost > budget {
+                    format!("- {head}: unverändert, der Inhalt steht nicht mehr im Verlauf, lies bei Bedarf neu")
+                } else {
+                    budget -= cost;
+                    let cut = if item.truncated { " (gekürzt, den Rest liest du bei Bedarf neu)" } else { "" };
+                    if long_form {
+                        format!("- {head}: unverändert, so hast du es gelesen:\n{text}{cut}")
+                    } else {
+                        format!("- {head}: unverändert, {text}")
+                    }
+                }
+            }
+        };
+        lines.push(line);
+    }
+    // Älteres zuerst, wie im Gespräch
+    lines.reverse();
+    format!(
+        "Was du in diesem Gespräch schon gelesen hast. Die App hat es gerade mit den Daten verglichen: „unverändert“ gilt noch und muss nicht neu gelesen werden. \
+Einträge, die seitdem neu dazukamen, stehen hier nicht: für vollständige Listen lies bei Bedarf neu.\n\n{}\n\n---\n\n",
+        lines.join("\n")
+    )
+}
+
 // --- Aufgaben -------------------------------------------------------------------------
 
 fn tool_list_tasks(conn: &Connection, input: &Value, today: &str) -> Outcome {
@@ -1484,10 +1943,25 @@ fn tool_list_tasks(conn: &Connection, input: &Value, today: &str) -> Outcome {
     let total = picked.len();
     let limit = limit_arg(input, 50, 100);
 
+    let stamps = stamps_of(conn, "tasks");
+    let mut reads: Vec<ReadItem> = Vec::new();
     let list: Vec<Value> = picked
         .into_iter()
         .take(limit)
         .map(|t| {
+            if let Some(stamp) = stamps.get(&t.id) {
+                let line = [
+                    Some(if t.done { "erledigt".to_string() } else { "offen".to_string() }),
+                    t.due_date.as_deref().filter(|d| !d.is_empty()).map(|d| format!("fällig {d}")),
+                    t.bucket_id.and_then(|id| buckets.get(&id)).map(|b| format!("Bucket {b}")),
+                    (t.priority != "medium").then(|| format!("Priorität {}", t.priority)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(", ");
+                reads.push(ReadItem { kind: "task".into(), id: t.id, title: trunc(&t.title, 80), stamp: stamp.clone(), excerpt: line, truncated: false });
+            }
             let steps: Vec<Value> = t.subtasks.iter().take(12).map(|s| json!({ "title": s.title, "done": s.done })).collect();
             json!({
                 "id": t.id,
@@ -1505,7 +1979,9 @@ fn tool_list_tasks(conn: &Connection, input: &Value, today: &str) -> Outcome {
             })
         })
         .collect();
-    Outcome::ok(STEP, json!({ "today": today, "total": total, "tasks": list }))
+    let mut out = Outcome::ok(STEP, json!({ "today": today, "total": total, "tasks": list }));
+    out.reads = reads;
+    out
 }
 
 // --- Termine --------------------------------------------------------------------------
@@ -1533,10 +2009,17 @@ fn tool_list_events(conn: &Connection, input: &Value, today: &str) -> Outcome {
                     }));
                 }
             }
+            let stamps = stamps_of(conn, "events");
+            let mut reads: Vec<ReadItem> = Vec::new();
             let items: Vec<Value> = list
                 .into_iter()
                 .take(80)
                 .map(|e| {
+                    if let Some(stamp) = stamps.get(&e.id) {
+                        let when = if e.all_day { format!("{} ganztägig", e.starts_at.get(..10).unwrap_or(&e.starts_at)) } else { format!("{} bis {}", e.starts_at, e.ends_at.get(11..).unwrap_or(&e.ends_at)) };
+                        let line = if e.location.trim().is_empty() { when } else { format!("{when}, {}", trunc(e.location.trim(), 40)) };
+                        reads.push(ReadItem { kind: "event".into(), id: e.id, title: trunc(&e.title, 80), stamp: stamp.clone(), excerpt: line, truncated: false });
+                    }
                     let mut open = open_by_event.remove(&e.id).unwrap_or_default();
                     open.sort_by_key(|t| t["days_from_event"].as_i64().unwrap_or(0));
                     let mut item = json!({
@@ -1559,7 +2042,9 @@ fn tool_list_events(conn: &Connection, input: &Value, today: &str) -> Outcome {
                     item
                 })
                 .collect();
-            Outcome::ok(STEP, json!({ "from": from, "to": to, "total": total, "events": items }))
+            let mut out = Outcome::ok(STEP, json!({ "from": from, "to": to, "total": total, "events": items }));
+            out.reads = reads;
+            out
         }
         Err(e) => Outcome::fail(STEP, e),
     }
@@ -2470,6 +2955,7 @@ fn tool_get_note(conn: &Connection, input: &Value) -> Outcome {
                 "anhaenge": attachments_of(conn, &n.content),
             });
             let mut out = Outcome::ok(format!("Notiz „{}“ gelesen", trunc(&title, 40)), value);
+            out.reads.push(read_text("note", n.id, &title, &n.updated_at, text));
             out.source = Some(Source { kind: "note".into(), id: n.id, title });
             out
         }
@@ -2571,6 +3057,7 @@ fn tool_get_doc_page(conn: &Connection, input: &Value) -> Outcome {
         "anhaenge": attachments_of(conn, &page.content),
     });
     let mut out = Outcome::ok(format!("Seite „{}“ gelesen", trunc(&title, 40)), value);
+    out.reads.push(read_text("doc", id, &title, &page.updated_at, text));
     out.source = Some(Source { kind: "doc".into(), id, title });
     out
 }
@@ -3041,7 +3528,7 @@ mod tests {
     }
 
     fn turn(role: &str, text: &str, files: Vec<chatfiles::ChatFile>) -> ChatTurn {
-        ChatTurn { role: role.into(), text: text.into(), files, model: None }
+        ChatTurn { role: role.into(), text: text.into(), files, model: None, reads: Vec::new() }
     }
 
     #[test]
@@ -3070,12 +3557,259 @@ mod tests {
         let mut history: Vec<ChatTurn> = (0..30).flat_map(|i| [turn("user", &format!("Frage {i}"), vec![]), turn("assistant", &format!("Antwort {i}"), vec![])]).collect();
         history.push(turn("user", "Letzte", vec![]));
         let input = build_input(&c, &history).unwrap();
-        assert!(!input.prompt.contains("Frage 0\n") && input.prompt.contains("Antwort 29"), "nur die neuesten Nachrichten");
+        assert!(input.prompt.contains("Antwort 29"), "die neuesten Nachrichten stehen im Gespräch");
+        assert!(!input.prompt.contains("[Person]\nFrage 0\n"), "die ältesten stehen nicht mehr im Gespräch");
+        assert!(input.prompt.contains("Früher im Gespräch") && input.prompt.contains("- Person: Frage 0"), "sondern als Stichpunkte: {}", input.prompt);
         assert!(input.prompt.matches("[Person]").count() + input.prompt.matches("[Assistent]").count() <= MAX_HISTORY);
 
         let long = turn("assistant", &"x".repeat(MAX_TURN_CHARS + 500), vec![]);
         let input = build_input(&c, &[turn("user", "Frage", vec![]), long, turn("user", "Weiter", vec![])]).unwrap();
         assert!(input.prompt.contains("[…]") && input.prompt.chars().count() < MAX_TURN_CHARS + 400);
+    }
+
+    #[test]
+    fn older_turns_are_clipped_harder_than_recent_ones() {
+        let c = conn();
+        let mut history = vec![turn("user", "Start", vec![]), turn("assistant", &"a".repeat(3_000), vec![])];
+        for i in 0..RECENT_TURNS {
+            history.push(turn("user", &format!("Frage {i}"), vec![]));
+            history.push(turn("assistant", &format!("Antwort {i}"), vec![]));
+        }
+        history.push(turn("user", "Letzte", vec![]));
+        let prompt = build_input(&c, &history).unwrap().prompt;
+        assert!(prompt.contains(&"a".repeat(OLDER_TURN_CHARS)) && !prompt.contains(&"a".repeat(OLDER_TURN_CHARS + 50)), "die alte lange Antwort ist gekürzt");
+
+        let recent = [turn("user", "Frage", vec![]), turn("assistant", &"b".repeat(3_000), vec![]), turn("user", "Weiter", vec![])];
+        assert!(build_input(&c, &recent).unwrap().prompt.contains(&"b".repeat(3_000)), "die jüngste Antwort steht ganz");
+    }
+
+    fn read(kind: &str, id: i64, title: &str, stamp: &str, excerpt: &str) -> ReadItem {
+        ReadItem { kind: kind.into(), id, title: title.into(), stamp: stamp.into(), excerpt: excerpt.into(), truncated: false }
+    }
+
+    fn with_reads(reads: Vec<ReadItem>) -> Vec<ChatTurn> {
+        let mut answer = turn("assistant", "Gelesen", vec![]);
+        answer.reads = reads;
+        vec![turn("user", "Was steht auf der Seite?", vec![]), answer, turn("user", "Und jetzt?", vec![])]
+    }
+
+    #[test]
+    fn unchanged_reads_come_with_their_text_and_changed_or_deleted_ones_without() {
+        let c = conn();
+        c.execute("INSERT INTO doc_pages (title, plain, updated_at) VALUES ('Ablauf', 'Schritt eins', '2026-11-01 10:00:00')", []).unwrap();
+        c.execute("INSERT INTO doc_pages (title, plain, updated_at) VALUES ('Preise', 'Alte Preise', '2026-11-01 10:00:00')", []).unwrap();
+        c.execute("INSERT INTO notes (title, plain, updated_at) VALUES ('Idee', 'x', '2026-11-01 10:00:00')", []).unwrap();
+        // Die zweite Seite wird nach dem Lesen geändert, die Notiz gelöscht
+        c.execute("UPDATE doc_pages SET updated_at = '2026-11-02 08:00:00' WHERE id = 2", []).unwrap();
+        c.execute("DELETE FROM notes WHERE id = 1", []).unwrap();
+
+        let reads = vec![
+            read("doc", 1, "Ablauf", "2026-11-01 10:00:00", "Schritt eins"),
+            read("doc", 2, "Preise", "2026-11-01 10:00:00", "Alte Preise"),
+            read("note", 1, "Idee", "2026-11-01 10:00:00", "x"),
+        ];
+        let prompt = build_input(&c, &with_reads(reads)).unwrap().prompt;
+        assert!(prompt.starts_with("Was du in diesem Gespräch schon gelesen hast"), "{prompt}");
+        assert!(prompt.contains("Seite „Ablauf“ (id 1): unverändert, so hast du es gelesen:\nSchritt eins"), "{prompt}");
+        assert!(prompt.contains("Seite „Preise“ (id 2): GEÄNDERT") && prompt.contains("get_doc_page") && !prompt.contains("Alte Preise"), "geänderter Inhalt steht nicht mehr drin: {prompt}");
+        assert!(prompt.contains("Notiz „Idee“ (id 1): GELÖSCHT"), "{prompt}");
+    }
+
+    #[test]
+    fn tasks_and_events_are_compared_by_their_stamp_too() {
+        let c = conn();
+        c.execute("INSERT INTO tasks (title, updated_at) VALUES ('Steuer', '2026-11-01 10:00:00')", []).unwrap();
+        c.execute("INSERT INTO events (title, starts_at, ends_at, updated_at) VALUES ('Zahnarzt', '2026-11-05 09:00', '2026-11-05 10:00', '2026-11-01 10:00:00')", []).unwrap();
+        let reads = vec![
+            read("task", 1, "Steuer", "2026-11-01 10:00:00", "offen, fällig 2026-11-20"),
+            read("event", 1, "Zahnarzt", "2026-10-30 09:00:00", "2026-11-05 09:00 bis 10:00"),
+        ];
+        let prompt = build_input(&c, &with_reads(reads)).unwrap().prompt;
+        assert!(prompt.contains("Aufgabe „Steuer“ (id 1): unverändert, offen, fällig 2026-11-20"), "{prompt}");
+        assert!(prompt.contains("Termin „Zahnarzt“ (id 1): GEÄNDERT") && prompt.contains("list_events"), "{prompt}");
+    }
+
+    #[test]
+    fn rereading_replaces_the_older_stand_and_the_budget_drops_the_oldest_text() {
+        let c = conn();
+        c.execute("INSERT INTO doc_pages (title, plain, updated_at) VALUES ('A', 'x', '2026-11-02 08:00:00')", []).unwrap();
+        // Zwei Antworten haben dieselbe Seite gelesen: der jüngere Stand zählt, der ältere (inzwischen überholte) nicht
+        let mut first = turn("assistant", "eins", vec![]);
+        first.reads = vec![read("doc", 1, "A", "2026-11-01 10:00:00", "alt")];
+        let mut second = turn("assistant", "zwei", vec![]);
+        second.reads = vec![read("doc", 1, "A", "2026-11-02 08:00:00", "neu")];
+        let history = vec![turn("user", "a", vec![]), first, turn("user", "b", vec![]), second, turn("user", "c", vec![])];
+        let prompt = build_input(&c, &history).unwrap().prompt;
+        assert_eq!(prompt.matches("Seite „A“").count(), 1, "{prompt}");
+        assert!(prompt.contains("unverändert, so hast du es gelesen:\nneu"), "{prompt}");
+
+        // Das Budget reicht nicht für alles: die neueste Seite bekommt ihren Text, die älteste nur den Hinweis
+        let big = "z".repeat(READ_EXCERPT_CHARS);
+        let mut reads = Vec::new();
+        for i in 1..=9 {
+            c.execute("INSERT INTO doc_pages (title, plain, updated_at) VALUES (?1, 'x', 's')", [format!("S{i}")]).unwrap();
+            reads.push(read("doc", i as i64 + 1, &format!("S{i}"), "s", &big));
+        }
+        let prompt = build_input(&c, &with_reads(reads)).unwrap().prompt;
+        assert!(prompt.contains("Seite „S9“ (id 10): unverändert, so hast du es gelesen"), "{prompt}");
+        assert!(prompt.contains("Seite „S1“ (id 2): unverändert, der Inhalt steht nicht mehr im Verlauf"), "{prompt}");
+        assert!(prompt.chars().count() < READ_BUDGET_CHARS + 6_000);
+    }
+
+    #[test]
+    fn tools_record_what_they_read_with_the_stand() {
+        let c = conn();
+        c.execute("INSERT INTO doc_pages (title, plain, updated_at) VALUES ('Ablauf', 'Text', '2026-11-01 10:00:00')", []).unwrap();
+        c.execute("INSERT INTO notes (title, plain, updated_at) VALUES ('Idee', 'Notiz', '2026-11-03 11:00:00')", []).unwrap();
+        c.execute("INSERT INTO tasks (title, updated_at) VALUES ('Steuer', '2026-11-04 12:00:00')", []).unwrap();
+        c.execute("INSERT INTO events (title, starts_at, ends_at, updated_at) VALUES ('Zahnarzt', '2026-11-05 09:00', '2026-11-05 10:00', '2026-11-04 13:00:00')", []).unwrap();
+
+        let page = run_tool(&c, "get_doc_page", &json!({ "id": 1 }), "2026-11-05");
+        assert_eq!(page.reads, [read("doc", 1, "Ablauf", "2026-11-01 10:00:00", "Text")]);
+        let note = run_tool(&c, "get_note", &json!({ "id": 1 }), "2026-11-05");
+        assert_eq!(note.reads[0].stamp, "2026-11-03 11:00:00");
+        let tasks = run_tool(&c, "list_tasks", &json!({}), "2026-11-05");
+        assert_eq!((tasks.reads[0].kind.as_str(), tasks.reads[0].title.as_str(), tasks.reads[0].stamp.as_str()), ("task", "Steuer", "2026-11-04 12:00:00"));
+        let events = run_tool(&c, "list_events", &json!({ "from": "2026-11-05", "to": "2026-11-05" }), "2026-11-05");
+        assert_eq!(events.reads[0].stamp, "2026-11-04 13:00:00");
+        assert!(events.reads[0].excerpt.contains("2026-11-05 09:00"), "{}", events.reads[0].excerpt);
+        assert!(run_tool(&c, "get_doc_page", &json!({ "id": 99 }), "2026-11-05").reads.is_empty());
+
+        let mut long_page = String::new();
+        for _ in 0..(READ_EXCERPT_CHARS + 10) {
+            long_page.push('y');
+        }
+        c.execute("INSERT INTO doc_pages (title, plain) VALUES ('Lang', ?1)", [long_page]).unwrap();
+        let long = run_tool(&c, "get_doc_page", &json!({ "id": 2 }), "2026-11-05");
+        assert!(long.reads[0].truncated && long.reads[0].excerpt.chars().count() <= READ_EXCERPT_CHARS + 1);
+    }
+
+    fn plan_steps() -> Value {
+        json!([
+            { "title": "Grundlagen", "detail": "Variablen und Schleifen", "criterion": "Du kannst eine Schleife schreiben" },
+            { "title": "Listen", "detail": "Listen und Wörterbücher", "criterion": "Du kannst Daten gruppieren" },
+            { "title": "Auswertung" }
+        ])
+    }
+
+    #[test]
+    fn plan_tools_create_a_draft_and_follow_the_steps_in_the_project() {
+        let c = conn();
+        c.execute("INSERT INTO assistant_projects (name) VALUES ('Studium')", []).unwrap();
+        c.execute("INSERT INTO assistant_projects (name) VALUES ('Privat')", []).unwrap();
+        let events = Arc::new(Mutex::new(0usize));
+        let seen = events.clone();
+        let on_step: OnStep = Arc::new(move |p| {
+            if matches!(p, Progress::Workplan) {
+                *seen.lock().unwrap() += 1;
+            }
+        });
+        let mut col = Collector::new("2026-10-26", "14:30", None, on_step).in_project(Some(1));
+
+        let (text, err) = col.call(&c, "create_workplan", &json!({ "title": "Python lernen", "goal": "Daten auswerten", "steps": plan_steps() }));
+        assert!(!err, "{text}");
+        let plan = &plans::list(&c, 1).unwrap()[0];
+        assert_eq!((plan.status.as_str(), plan.steps.len()), ("draft", 3));
+        assert!(text.contains("Entwurf") && text.contains(&format!("\"id\":{}", plan.steps[0].id)), "{text}");
+        assert_eq!(*events.lock().unwrap(), 1, "das Panel wird benachrichtigt");
+
+        // Im Entwurf gibt es noch keinen Fortschritt
+        let (text, err) = col.call(&c, "start_step", &json!({ "step_id": plan.steps[0].id }));
+        assert!(err && text.contains("Entwurf"), "{text}");
+        assert_eq!(*events.lock().unwrap(), 1, "ein Fehler meldet nichts");
+
+        plans::start(&c, plan.id).unwrap();
+        let ids: Vec<i64> = plan.steps.iter().map(|s| s.id).collect();
+        let (text, err) = col.call(&c, "start_step", &json!({ "step_id": ids[0] }));
+        assert!(!err && text.contains("\"active\""), "{text}");
+        let (text, err) = col.call(&c, "complete_step", &json!({ "step_id": ids[0], "result": "Schleifen sitzen." }));
+        assert!(!err && text.contains("nicht von selbst"), "{text}");
+        assert_eq!(plans::get(&c, plan.id).unwrap().steps[0].result, "Schleifen sitzen.");
+
+        let (_, err) = col.call(&c, "add_step", &json!({ "plan_id": plan.id, "after_step_id": ids[0], "title": "Übung", "detail": "Zwei Aufgaben" }));
+        assert!(!err);
+        assert_eq!(plans::get(&c, plan.id).unwrap().steps.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Grundlagen", "Übung", "Listen", "Auswertung"]);
+
+        let (_, err) = col.call(&c, "complete_step", &json!({ "step_id": ids[1], "result": "Nicht nötig.", "skipped": true }));
+        assert!(!err);
+        assert_eq!(plans::get(&c, plan.id).unwrap().steps[2].status, "skipped");
+        assert!(col.steps.iter().any(|s| s.contains("Plan „Python lernen“ angelegt")) && col.steps.iter().any(|s| s.contains("erledigt")), "{:?}", col.steps);
+
+        // Den letzten offenen Schritt abhaken: der Plan ist abgeschlossen und die Antwort sagt, wie es weitergeht
+        let last = plans::get(&c, plan.id).unwrap().steps.iter().filter(|s| s.status == "open").map(|s| s.id).collect::<Vec<_>>();
+        let mut text = String::new();
+        for id in last {
+            text = col.call(&c, "complete_step", &json!({ "step_id": id, "result": "Fertig." })).0;
+        }
+        assert_eq!(plans::get(&c, plan.id).unwrap().status, "done");
+        assert!(text.contains("abgeschlossen") && text.contains("Seite"), "{text}");
+
+        // Ein Plan eines anderen Projekts bleibt unberührt
+        let other = plans::create(&c, 2, "Fremd", "", &[plans::StepInput { title: "x".into(), ..Default::default() }]).unwrap();
+        plans::start(&c, other.id).unwrap();
+        let (text, err) = col.call(&c, "complete_step", &json!({ "step_id": other.steps[0].id, "result": "hack" }));
+        assert!(err && text.contains("anderen Projekt"), "{text}");
+        let (text, err) = col.call(&c, "add_step", &json!({ "plan_id": other.id, "title": "hack" }));
+        assert!(err && text.contains("anderen Projekt"), "{text}");
+        assert_eq!(plans::get(&c, other.id).unwrap().steps.len(), 1);
+    }
+
+    #[test]
+    fn plans_need_a_project_and_valid_steps() {
+        let c = conn();
+        let mut loose = Collector::new("2026-10-26", "14:30", None, no_progress());
+        let (text, err) = loose.call(&c, "create_workplan", &json!({ "title": "Plan", "steps": plan_steps() }));
+        assert!(err && text.contains("Projekt"), "{text}");
+
+        c.execute("INSERT INTO assistant_projects (name) VALUES ('Studium')", []).unwrap();
+        let mut col = Collector::new("2026-10-26", "14:30", None, no_progress()).in_project(Some(1));
+        let (text, err) = col.call(&c, "create_workplan", &json!({ "title": "Plan", "steps": [] }));
+        assert!(err && text.contains("1 bis"), "{text}");
+        let (text, err) = col.call(&c, "start_step", &json!({}));
+        assert!(err && text.contains("step_id"), "{text}");
+        assert!(plans::list(&c, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_input_starts_with_the_plan_and_shows_where_you_are() {
+        let c = conn();
+        c.execute("INSERT INTO assistant_projects (name) VALUES ('Studium')", []).unwrap();
+        let plan = plans::create(&c, 1, "Python lernen", "Daten auswerten", &[
+            plans::StepInput { title: "Grundlagen".into(), detail: "Schleifen".into(), criterion: "Eine Schleife schreiben".into() },
+            plans::StepInput { title: "Listen".into(), detail: "Listen und Wörterbücher".into(), criterion: "Daten gruppieren".into() },
+        ])
+        .unwrap();
+        let (a, b) = (plan.steps[0].id, plan.steps[1].id);
+
+        let draft = render_workplan(&c, plan.id, 1);
+        assert!(draft.starts_with("Arbeitsplan im Projekt „Studium“: „Python lernen“ (plan_id 1, Entwurf)."), "{draft}");
+        assert!(draft.contains("noch ein Entwurf") && draft.contains(&format!("(step_id {a})")), "{draft}");
+
+        plans::start(&c, plan.id).unwrap();
+        assert!(render_workplan(&c, plan.id, 1).contains("Kein Schritt ist aktuell"));
+        plans::set_step_status(&c, a, "active", "").unwrap();
+        let active = render_workplan(&c, plan.id, 1);
+        assert!(active.contains("1. AKTUELL: Grundlagen") && active.contains("Aufgabe: Schleifen. Erledigt, wenn: Eine Schleife schreiben"), "{active}");
+        assert!(!active.contains("Listen und Wörterbücher"), "nur der aktuelle Schritt bringt seine Beschreibung mit: {active}");
+
+        plans::set_step_status(&c, a, "done", "Schleifen verstanden.").unwrap();
+        let next = render_workplan(&c, plan.id, 1);
+        assert!(next.contains("1. erledigt: Grundlagen") && next.contains("Ergebnis: Schleifen verstanden."), "{next}");
+        assert!(next.contains("2. offen: Listen") && next.contains("Erledigt, wenn: Daten gruppieren"), "der nächste Schritt ist der aktuelle: {next}");
+
+        // Fremdes Projekt, abgeschlossen, unbekannt: nichts
+        assert_eq!(render_workplan(&c, plan.id, 2), "");
+        assert_eq!(render_workplan(&c, 99, 1), "");
+        plans::set_step_status(&c, b, "skipped", "").unwrap();
+        assert_eq!(render_workplan(&c, plan.id, 1), "", "ein abgeschlossener Plan braucht keinen Platz in der Eingabe");
+    }
+
+    #[test]
+    fn the_plan_block_goes_in_front_of_the_conversation() {
+        assert_eq!(with_block("", "Frage"), "Frage");
+        assert_eq!(with_block("PLAN\n\n", "Frage"), "PLAN\n\n---\nNeue Nachricht der Person, darauf antwortest du:\n\nFrage");
+        let with_history = "Bisheriges Gespräch (die älteste Nachricht zuerst):\n\n[Person]\nA\n\n---\nNeue Nachricht der Person, darauf antwortest du:\n\nB";
+        assert_eq!(with_block("PLAN\n\n", with_history), format!("PLAN\n\n{with_history}"));
     }
 
     #[test]
@@ -3598,11 +4332,11 @@ mod tests {
     }
 
     fn user(text: &str) -> ChatTurn {
-        ChatTurn { role: "user".into(), text: text.into(), files: Vec::new(), model: None }
+        ChatTurn { role: "user".into(), text: text.into(), files: Vec::new(), model: None, reads: Vec::new() }
     }
 
     fn assistant(model: &str) -> ChatTurn {
-        ChatTurn { role: "assistant".into(), text: "Antwort".into(), files: Vec::new(), model: Some(model.into()) }
+        ChatTurn { role: "assistant".into(), text: "Antwort".into(), files: Vec::new(), model: Some(model.into()), reads: Vec::new() }
     }
 
     #[test]

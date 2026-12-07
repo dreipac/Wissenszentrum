@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Folder, NotebookText, Pin, Plus, Search } from "lucide-react";
 import { Button } from "../components/ui/Button";
+import { ResizeHandle } from "../components/ui/ResizeHandle";
+import { useResizable } from "../lib/useResizable";
 import { NoteEditor } from "../components/notes/NoteEditor";
 import { createNote, purgeEmptyNotes } from "../lib/api/notes";
 import { emptyNote, formatNoteTime, isEmptyNote, noteTitle, notePreview } from "../lib/notes";
@@ -12,6 +14,7 @@ const ALL = "__all";
 const NONE = "__none";
 
 export function NotesView() {
+  const resize = useResizable({ name: "notes", initial: 340, min: 260, max: 560 });
   const { notes, loaded, error } = useNotes();
   const [folder, setFolder] = useState(ALL);
   const [query, setQuery] = useState("");
@@ -78,7 +81,7 @@ export function NotesView() {
 
   return (
     <div className="notes-layout">
-      <section className="notes-list-pane">
+      <section className="notes-list-pane" style={{ width: resize.width }}>
         <header className="notes-list-head">
           <div className="page-title-row">
             <h1 className="page-title">Notizen</h1>
@@ -139,6 +142,7 @@ export function NotesView() {
             <li className="notes-empty muted">{notes.length === 0 ? "Noch keine Notizen." : "Keine Notizen gefunden."}</li>
           )}
         </ul>
+        <ResizeHandle {...resize.handle} dragging={resize.dragging} label="Breite der Notizenliste" />
       </section>
 
       {current ? (

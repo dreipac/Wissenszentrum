@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, FolderInput, FolderKanban, FolderOutput, Mor
 import { ContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
 import { searchChats, type ChatHit, type ChatInfo } from "../../lib/api/chats";
 import { groupByAge, shortWhen } from "../../lib/chatGroups";
+import { useResizable } from "../../lib/useResizable";
+import { ResizeHandle } from "../ui/ResizeHandle";
 import type { Project } from "../../lib/projects";
 import "./Chats.css";
 
@@ -43,6 +45,7 @@ function loadExpanded(): Set<number> {
  * nach Datum. Die Chats liegen nur auf diesem Rechner.
  */
 export function ChatSidebar({ chats, projects, activeChatId, activeProjectId, disabled, onNewChat, onSelectChat, onSelectProject, onCreateProject, onEditProject, onRename, onPin, onMove, onDelete }: ChatSidebarProps) {
+  const resize = useResizable({ name: "chats", initial: 280, min: 220, max: 480 });
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<ChatHit[] | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(loadExpanded);
@@ -131,7 +134,7 @@ export function ChatSidebar({ chats, projects, activeChatId, activeProjectId, di
   );
 
   return (
-    <nav className="cs-bar" aria-label="Chats und Projekte">
+    <nav className="cs-bar" aria-label="Chats und Projekte" style={{ width: resize.width }}>
       <button type="button" className="cs-new" disabled={disabled} onClick={() => onNewChat(null)}>
         <SquarePen size={15} />
         Neuer Chat
@@ -229,6 +232,7 @@ export function ChatSidebar({ chats, projects, activeChatId, activeProjectId, di
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.chat)} onClose={() => setMenu(null)} />}
+      <ResizeHandle {...resize.handle} dragging={resize.dragging} label="Breite der Chat-Leiste" />
     </nav>
   );
 }

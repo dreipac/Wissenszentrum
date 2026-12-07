@@ -249,6 +249,30 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         added_at      TEXT NOT NULL DEFAULT (datetime('now')),
         PRIMARY KEY (project_id, attachment_id)
     );",
+    // 23: Pläne mit Schritten, die die Person und der Assistent gemeinsam abarbeiten. Ein Plan gehört zu einem Projekt und
+    // geht mit ihm; seine Schritte gehen mit dem Plan. Mit dem Projekt werden sie wie alles andere synchronisiert.
+    "CREATE TABLE plans (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES assistant_projects(id) ON DELETE CASCADE,
+        title      TEXT NOT NULL,
+        goal       TEXT NOT NULL DEFAULT '',
+        status     TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'done')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX idx_plans_project_id ON plans(project_id);
+    CREATE TABLE plan_steps (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        plan_id      INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+        position     INTEGER NOT NULL DEFAULT 0,
+        title        TEXT NOT NULL,
+        detail       TEXT NOT NULL DEFAULT '',
+        criterion    TEXT NOT NULL DEFAULT '',
+        status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'active', 'done', 'skipped')),
+        result       TEXT NOT NULL DEFAULT '',
+        completed_at TEXT
+    );
+    CREATE INDEX idx_plan_steps_plan_id ON plan_steps(plan_id);",
 ];
 
 /// Öffnet die Verbindung vor, setzt Pragmas und führt offene Migrationen aus.

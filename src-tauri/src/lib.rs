@@ -18,6 +18,7 @@ mod mcp;
 mod notes;
 mod office;
 mod profile;
+mod plans;
 mod projects;
 mod strategies;
 mod sync;
@@ -750,6 +751,62 @@ fn delete_assistant_project(db: State<Db>, id: i64) -> Result<(), String> {
     projects::delete(&conn, id)
 }
 
+// --- Pläne ----------------------------------------------------------------------------------------
+
+#[tauri::command]
+fn list_plans(db: State<Db>, project_id: i64) -> Result<Vec<plans::Plan>, String> {
+    let conn = lock(&db)?;
+    plans::list(&conn, project_id)
+}
+
+#[tauri::command]
+fn update_plan(db: State<Db>, id: i64, title: String, goal: String) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::update(&conn, id, &title, &goal)
+}
+
+#[tauri::command]
+fn start_plan(db: State<Db>, id: i64) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::start(&conn, id)
+}
+
+#[tauri::command]
+fn delete_plan(db: State<Db>, id: i64) -> Result<(), String> {
+    let conn = lock(&db)?;
+    plans::delete(&conn, id)
+}
+
+#[tauri::command]
+fn add_plan_step(db: State<Db>, plan_id: i64, after: Option<i64>, input: plans::StepInput) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::add_step(&conn, plan_id, after, &input)
+}
+
+#[tauri::command]
+fn update_plan_step(db: State<Db>, id: i64, input: plans::StepInput) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::update_step(&conn, id, &input)
+}
+
+#[tauri::command]
+fn delete_plan_step(db: State<Db>, id: i64) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::delete_step(&conn, id)
+}
+
+#[tauri::command]
+fn move_plan_step(db: State<Db>, id: i64, delta: i64) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::move_step(&conn, id, delta)
+}
+
+#[tauri::command]
+fn set_plan_step_status(db: State<Db>, id: i64, status: String, result: String) -> Result<plans::Plan, String> {
+    let conn = lock(&db)?;
+    plans::set_step_status(&conn, id, &status, &result)
+}
+
 #[tauri::command]
 fn update_doc_page(db: State<Db>, id: i64, input: DocInput) -> Result<DocPage, String> {
     let conn = lock(&db)?;
@@ -1209,6 +1266,15 @@ pub fn run() {
             create_doc_page,
             create_doc_tree,
             list_assistant_projects,
+            list_plans,
+            update_plan,
+            start_plan,
+            delete_plan,
+            add_plan_step,
+            update_plan_step,
+            delete_plan_step,
+            move_plan_step,
+            set_plan_step_status,
             add_project_file,
             remove_project_file,
             create_assistant_project,

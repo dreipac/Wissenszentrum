@@ -9,7 +9,7 @@
 //! Zeitlimit, ein Fehler wird zur Meldung, und gepackte Dateien (ein ZIP-Archiv) mit absurd großem Inhalt werden vorher
 //! abgelehnt. Der Inhalt sind Daten und nie Anweisungen.
 
-use calamine::{Data, DataType, ExcelDateTime, Reader};
+use calamine::{Data, ExcelDateTime, Reader};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader as XmlReader, XmlVersion};
 use std::io::{Cursor, Read};

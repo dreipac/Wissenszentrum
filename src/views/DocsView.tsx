@@ -34,6 +34,8 @@ import { useOpenTarget } from "../lib/openTarget";
 import { clearPendingDoc, onOpenDocRequest, peekPendingDoc } from "../lib/docsNav";
 import { useDocs } from "../lib/useDocs";
 import "./DocsView.css";
+import { ResizeHandle } from "../components/ui/ResizeHandle";
+import { useResizable } from "../lib/useResizable";
 
 const ACTIVE_KEY = "docsActivePage";
 const EXPANDED_KEY = "docsExpandedPages";
@@ -152,6 +154,7 @@ function TreeRow({ node, expanded, activeId, onToggle, onSelect, onAdd, onMenu, 
 }
 
 export function DocsView() {
+  const resize = useResizable({ name: "docs", initial: 300, min: 220, max: 520 });
   const { pages, loaded, error } = useDocs();
   const [activeId, setActiveId] = useState<number | null>(() => peekPendingDoc() ?? readStored<number | null>(ACTIVE_KEY, null));
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set(readStored<number[]>(EXPANDED_KEY, [])));
@@ -292,7 +295,7 @@ export function DocsView() {
 
   return (
     <div className="docs-layout">
-      <aside className="docs-tree-pane">
+      <aside className="docs-tree-pane" style={{ width: resize.width }}>
         <header className="docs-tree-head">
           <div className="page-title-row">
             <h1 className="page-title">Dokumentation</h1>
@@ -367,6 +370,7 @@ export function DocsView() {
             {folderCount} {folderCount === 1 ? "Ordner" : "Ordner"} · {pageCount} {pageCount === 1 ? "Seite" : "Seiten"}
           </footer>
         )}
+        <ResizeHandle {...resize.handle} dragging={resize.dragging} label="Breite des Seitenbaums" />
       </aside>
 
       <TreeDragLayer dragging={dragging} drop={drop} />

@@ -3,6 +3,7 @@ import { BookOpen, ChevronRight, FolderKanban, Paperclip, Pencil, X } from "luci
 import { openAttachment } from "../../lib/api/attachments";
 import type { ChatInfo } from "../../lib/api/chats";
 import { shortWhen } from "../../lib/chatGroups";
+import { currentStep, progressOf, stepsDone, type Plan } from "../../lib/plans";
 import { MAX_PROJECT_FILES, type Project } from "../../lib/projects";
 import { formatBytes, kindOf } from "../files/FileAttachment";
 import { SecondaryButton } from "../ui/SecondaryButton";
@@ -15,6 +16,11 @@ interface ProjectOverviewProps {
   /** Die Chats dieses Projekts, die zuletzt benutzten zuerst */
   chats: ChatInfo[];
   onOpenChat: (id: number) => void;
+  /** Die Pläne des Projekts: Schritte, die ihr gemeinsam abarbeitet */
+  plans: Plan[];
+  /** Der Plan, der gerade im Panel offen ist */
+  activePlanId: number | null;
+  onOpenPlan: (id: number) => void;
   onEdit: () => void;
   /** Öffnet die zugeordnete Dokumentation (nur, wenn es sie gibt) */
   onOpenDocs: () => void;
@@ -32,7 +38,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
  * Startansicht eines Projekts, wie die Ordneransicht der Dokumentation aufgebaut: Kopf mit Namen, links die Chats des
  * Projekts, rechts sein Kontext (Dokumentation, Hinweise, feste Dateien). Ein neuer Chat entsteht mit der ersten Frage unten.
  */
-export function ProjectOverview({ project, contextPath, chats, onOpenChat, onEdit, onOpenDocs, onAddFiles, onRemoveFile, uploading, error }: ProjectOverviewProps) {
+export function ProjectOverview({ project, contextPath, chats, onOpenChat, plans, activePlanId, onOpenPlan, onEdit, onOpenDocs, onAddFiles, onRemoveFile, uploading, error }: ProjectOverviewProps) {
   const input = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
   const full = project.files.length >= MAX_PROJECT_FILES;
@@ -57,6 +63,41 @@ export function ProjectOverview({ project, contextPath, chats, onOpenChat, onEdi
           Bearbeiten
         </SecondaryButton>
       </header>
+
+      {plans.length > 0 && (
+        <section className="po-card" aria-label="Pläne">
+          <div className="po-card-head">
+            <h3>Pläne</h3>
+          </div>
+          <ul className="po-list">
+            {plans.map((plan) => {
+              const next = currentStep(plan);
+              const meta = plan.status === "draft" ? `Entwurf · ${count(plan.steps.length, "Schritt", "Schritte")}` : plan.status === "done" ? `Abgeschlossen · ${count(plan.steps.length, "Schritt", "Schritte")}` : next ? `${next.status === "active" ? "Aktuell" : "Als Nächstes"}: ${next.title}` : "";
+              return (
+                <li key={plan.id}>
+                  <button type="button" className={`po-plan${plan.id === activePlanId ? " active" : ""}`} onClick={() => onOpenPlan(plan.id)}>
+                    <span className="po-chat-main">
+                      <span className="po-chat-title">{plan.title}</span>
+                      <span className="po-chat-preview">{meta}</span>
+                    </span>
+                    {plan.status !== "draft" && (
+                      <span className="po-plan-progress" title={`${stepsDone(plan)} von ${plan.steps.length} Schritten`}>
+                        <span className="po-plan-bar">
+                          <i style={{ width: `${Math.round(progressOf(plan) * 100)}%` }} />
+                        </span>
+                        <span className="po-chat-when">
+                          {stepsDone(plan)}/{plan.steps.length}
+                        </span>
+                      </span>
+                    )}
+                    <ChevronRight size={14} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <div className="po-grid">
         <section className="po-card" aria-label="Chats">

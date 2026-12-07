@@ -15,6 +15,7 @@
 
 /* Große Ansicht: der Assistent füllt den Bereich rechts der Navigation, links die Leiste der Projekte */
 .assistant.page {
+  position: relative;
   display: flex;
   flex-direction: row;
   flex: 1;

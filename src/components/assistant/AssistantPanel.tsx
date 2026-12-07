@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowUp, BookOpen, Paperclip, Square, CalendarDays, CalendarPlus, CheckSquare, FolderKanban, Maximize2, PanelRight, PenLine, Terminal, NotebookText, RotateCcw, SquarePen, Sparkles, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, ArrowUp, BookOpen, Paperclip, Square, CalendarDays, CalendarPlus, CheckSquare, FolderKanban, ListChecks, Maximize2, PanelRight, PenLine, Terminal, NotebookText, RotateCcw, SquarePen, Sparkles, X, type LucideIcon } from "lucide-react";
 import { Button } from "../ui/Button";
 import { EventModal } from "../calendar/EventModal";
-import { ASSISTANT_CHANGED_EVENT, MAX_CHAT_FILES, askAssistant, assistantStatus, cancelAssistant, type AssistantSource, type AssistantStatus, type ChatFile, type EventProposal, type PlanItem, type TokenUsage } from "../../lib/api/assistant";
+import { ASSISTANT_CHANGED_EVENT, MAX_CHAT_FILES, askAssistant, assistantStatus, cancelAssistant, type AssistantSource, type AssistantStatus, type ReadItem, type ChatFile, type EventProposal, type PlanItem, type TokenUsage } from "../../lib/api/assistant";
 import { addAttachment } from "../../lib/api/attachments";
 import { formatBytes, kindOf } from "../files/FileAttachment";
 import { PlanList } from "./PlanList";
@@ -22,6 +22,10 @@ import { requestOpenNote } from "../../lib/notesNav";
 import { requestOpen } from "../../lib/openTarget";
 import { useDocs } from "../../lib/useDocs";
 import { useProjects } from "../../lib/useProjects";
+import { usePlans } from "../../lib/usePlans";
+import { defaultPlan, type Plan } from "../../lib/plans";
+import { notifyChange } from "../../lib/changes";
+import { PlanPanel } from "./PlanPanel";
 import { addProjectFile, removeProjectFile } from "../../lib/api/projects";
 import { docPath, type Project } from "../../lib/projects";
 import { ChatSidebar } from "./ChatSidebar";
@@ -59,6 +63,8 @@ interface Message {
   /** Gedanken und Schritte in der Reihenfolge, wie sie geschahen (der Arbeitsverlauf) */
   feed?: FeedItem[];
   sources?: AssistantSource[];
+  /** Was der Assistent gelesen hat, mit dem Stand beim Lesen: bei der nächsten Frage prüft das Backend, ob es noch gilt */
+  reads?: ReadItem[];
   /** Vorgeschlagene Termine mit ihrem Stand */
   proposals?: ProposalItem[];
   /** Vorgeschlagene Löschungen mit ihrem Stand */
@@ -228,6 +234,33 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
   const project = projects.find((p) => p.id === activeId) ?? null;
   const activeChat = chatList.find((c) => c.id === activeChatId) ?? null;
   const [projectModal, setProjectModal] = useState<{ project?: Project } | null>(null);
+  /** Pläne des Projekts: Schritte, die die Person und der Assistent gemeinsam abarbeiten */
+  const { plans, loaded: plansLoaded } = usePlans(project?.id ?? null);
+  /** Der gewählte Plan (sonst der erste laufende oder der neueste) */
+  const [planId, setPlanId] = useState<number | null>(null);
+  /** Die Person hat das Panel ein- oder ausgeblendet; null = von selbst: offen, solange es einen Plan in Arbeit gibt */
+  const [planShown, setPlanShown] = useState<boolean | null>(null);
+  const shownPlan: Plan | undefined = plans.find((p) => p.id === planId) ?? defaultPlan(plans) ?? plans[0];
+  const planVisible = page && project !== null && shownPlan !== undefined && (planShown ?? defaultPlan(plans) !== undefined);
+  /** Bekannte Pläne: ein neuer, den der Assistent anlegt, wird gleich gezeigt */
+  const knownPlans = useRef<{ project: number | null; ids: Set<number> } | null>(null);
+  useEffect(() => {
+    setPlanId(null);
+    setPlanShown(null);
+  }, [project?.id]);
+  useEffect(() => {
+    if (!plansLoaded) return;
+    const projectKey = project?.id ?? null;
+    const known = knownPlans.current;
+    if (known && known.project === projectKey) {
+      const fresh = plans.find((p) => !known.ids.has(p.id));
+      if (fresh) {
+        setPlanId(fresh.id);
+        setPlanShown(true);
+      }
+    }
+    knownPlans.current = { project: projectKey, ids: new Set(plans.map((p) => p.id)) };
+  }, [plans, plansLoaded, project?.id]);
   const [messages, setMessages] = useState<Message[]>([]);
   /** Die Nachrichten eines gespeicherten Chats werden geladen */
   const [chatLoading, setChatLoading] = useState(activeChatId !== null);
@@ -430,12 +463,19 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
     setPending(true);
     resetLive();
     try {
-      const turns = history
-        .filter((m) => !m.error)
-        .map((m) => ({ role: m.role, text: m.text + proposalNote(m.proposals, m.deletions, m.tasks, m.actions, m.docs, m.docEdits), files: m.files, model: m.model }));
+      // Das Gelesene geht nur für die jüngsten Nachrichten mit: so viele nimmt das Backend ohnehin in sein Fenster
+      const sent = history.filter((m) => !m.error);
+      const turns = sent.map((m, i) => ({
+        role: m.role,
+        text: m.text + proposalNote(m.proposals, m.deletions, m.tasks, m.actions, m.docs, m.docEdits),
+        files: m.files,
+        model: m.model,
+        reads: i >= sent.length - 40 ? m.reads : undefined,
+      }));
       const answer = await askAssistant(
         turns,
         project?.id ?? null,
+        shownPlan && shownPlan.status !== "done" ? shownPlan.id : null,
         (step) => {
           if (mine === request.current) pushFeed({ kind: "step", text: step });
         },
@@ -458,6 +498,8 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
             feedRef.current = [];
             setLiveFeed([]);
           },
+          // Der Assistent hat einen Plan angelegt oder einen Schritt geändert: das Panel zeigt es sofort
+          onWorkplan: () => notifyChange("plans"),
         },
       );
       if (mine !== request.current) return;
@@ -479,7 +521,7 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
             ? { ...msg, docEdits: msg.docEdits.map((e) => (e.status === "open" && replaced.has(e.data.pageId) ? { ...e, status: "dismissed" as const } : e)) }
             : msg,
         ),
-        { id: messageId, role: "assistant", text: answer.text, steps: answer.steps, feed, sources: answer.sources, proposals, deletions, tasks, choices, actions, docs, docEdits, usage: answer.usage, plan: answer.plan, model: answer.model },
+        { id: messageId, role: "assistant", text: answer.text, steps: answer.steps, feed, sources: answer.sources, reads: answer.reads, proposals, deletions, tasks, choices, actions, docs, docEdits, usage: answer.usage, plan: answer.plan, model: answer.model },
       ]);
       if (docEdits.length > 0) setEditPreview({ messageId, key: docEdits[0].key });
       // Seiteninhalte sind für den schmalen Chat zu groß: die Vorschau öffnet sich gleich in der Mitte des Fensters
@@ -778,6 +820,21 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
           )}
           <div className="as-head-actions">
             {!page && <ChatHistory chats={chatList} activeChatId={activeChatId} disabled={pending} onSelect={selectChat} />}
+            {page && project && plans.length > 0 && (
+              <button
+                type="button"
+                className={`icon-btn${planVisible ? " on" : ""}`}
+                aria-label={planVisible ? "Plan ausblenden" : "Plan einblenden"}
+                aria-pressed={planVisible}
+                title={planVisible ? "Plan ausblenden" : "Plan einblenden"}
+                onClick={() => {
+                  if (!planVisible && !shownPlan) return;
+                  setPlanShown(!planVisible);
+                }}
+              >
+                <ListChecks size={16} />
+              </button>
+            )}
             <button type="button" className="icon-btn" aria-label="Neuer Chat" title="Neuer Chat" disabled={empty} onClick={() => newChat(activeId)}>
               <SquarePen size={15} />
             </button>
@@ -825,6 +882,12 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
               contextPath={contextPath}
               chats={chatList.filter((c) => c.projectId === project.id)}
               onOpenChat={selectChat}
+              plans={plans}
+              activePlanId={planVisible ? shownPlan?.id ?? null : null}
+              onOpenPlan={(id) => {
+                setPlanId(id);
+                setPlanShown(true);
+              }}
               onEdit={() => setProjectModal({ project })}
               onOpenDocs={() => {
                 if (project.docId === null) return;
@@ -1109,6 +1172,19 @@ export function AssistantPanel({ open, onClose, mode = "panel", onExpand, onColl
           </div>
         </div>
       </div>
+
+      {planVisible && shownPlan && (
+        <PlanPanel
+          plans={plans}
+          plan={shownPlan}
+          onSelect={setPlanId}
+          onClose={() => setPlanShown(false)}
+          busy={pending || !ready}
+          onStarted={() => send("Los, starten wir mit Schritt 1.")}
+          onContinue={(_plan, step, number) => send(`Weiter mit Schritt ${number}: ${step.title}`)}
+          onArchive={(plan) => send(`Leg das Ergebnis des Plans „${plan.title}“ als Seite in der Dokumentation ab.`)}
+        />
+      )}
 
       {projectModal && (
         <ProjectModal

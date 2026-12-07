@@ -41,6 +41,19 @@ export interface AssistantSource {
   title: string;
 }
 
+/**
+ * Etwas, das der Assistent gelesen hat, mit dem Stand beim Lesen (`stamp` = „zuletzt geändert“). Bei der nächsten Frage
+ * vergleicht das Backend den Stand mit den Daten: Was gleich ist, muss er nicht neu lesen.
+ */
+export interface ReadItem {
+  kind: "doc" | "note" | "task" | "event";
+  id: number;
+  title: string;
+  stamp: string;
+  excerpt: string;
+  truncated: boolean;
+}
+
 /** Termin, den der Assistent vorschlägt. Eingetragen wird er erst nach Bestätigung durch die Person. */
 export interface EventProposal {
   title: string;
@@ -158,7 +171,9 @@ type Progress =
   /** Arbeitsnotiz: was der Assistent vor einem Werkzeugaufruf geschrieben hat */
   | { kind: "thought"; text: string }
   /** Die Arbeit beginnt von vorn: bisher gestreamter Text gilt nicht mehr */
-  | { kind: "restart" };
+  | { kind: "restart" }
+  /** Ein Plan der Person (Schritte, die ihr gemeinsam abarbeitet) hat sich geändert */
+  | { kind: "workplan" };
 
 /** Was während der Arbeit live gemeldet wird, außer Schritten und Plan. */
 export interface LiveHandlers {
@@ -168,6 +183,8 @@ export interface LiveHandlers {
   onThought?: (text: string) => void;
   /** Die Arbeit beginnt von vorn */
   onRestart?: () => void;
+  /** Ein Plan wurde angelegt oder geändert: das Panel zeigt den neuen Stand */
+  onWorkplan?: () => void;
 }
 
 export interface AssistantAnswer {
@@ -176,6 +193,8 @@ export interface AssistantAnswer {
   steps: string[];
   /** Gelesene Seiten und Notizen */
   sources: AssistantSource[];
+  /** Alles, was er gelesen hat (auch Aufgaben und Termine), mit dem Stand beim Lesen */
+  reads?: ReadItem[];
   /** Vorgeschlagene Termine: noch nicht eingetragen */
   proposals: EventProposal[];
   /** Termine, deren Löschen vorgeschlagen wird: noch nicht gelöscht */
@@ -224,6 +243,8 @@ export interface ChatTurn {
   files?: ChatFile[];
   /** Bei Antworten: welches Modell geantwortet hat (bei „Auto“ bleibt eine Sonnet-Arbeit bei Sonnet) */
   model?: string;
+  /** Bei Antworten: was der Assistent dabei gelesen hat, mit dem Stand beim Lesen */
+  reads?: ReadItem[];
 }
 
 /** So viele Dateien darf eine Nachricht tragen (passt zum Backend) */
@@ -259,7 +280,7 @@ export async function setAssistantModel(model: string): Promise<void> {
  * Stellt dem Assistenten die Frage (mit dem bisherigen Verlauf). `onStep` meldet laufend, was er gerade nachschlägt.
  * Die Antwort kommt als Ganzes, wenn er fertig ist.
  */
-export function askAssistant(history: ChatTurn[], projectId: number | null, onStep: (step: string) => void, onPlan: (items: PlanItem[]) => void = () => {}, live: LiveHandlers = {}): Promise<AssistantAnswer> {
+export function askAssistant(history: ChatTurn[], projectId: number | null, planId: number | null, onStep: (step: string) => void, onPlan: (items: PlanItem[]) => void = () => {}, live: LiveHandlers = {}): Promise<AssistantAnswer> {
   // Beispielwerte nur für die Vorschau im Browser
   if (!inTauri) {
     const last = [...history].reverse().find((m) => m.role === "user")?.text ?? "";
@@ -286,6 +307,8 @@ export function askAssistant(history: ChatTurn[], projectId: number | null, onSt
         return live.onThought?.(event.text);
       case "restart":
         return live.onRestart?.();
+      case "workplan":
+        return live.onWorkplan?.();
     }
   };
   return invoke("assistant_ask", {
@@ -295,6 +318,7 @@ export function askAssistant(history: ChatTurn[], projectId: number | null, onSt
     nowLabel: formatLongDay(now),
     time: stamp.slice(11),
     projectId,
+    planId,
     onStep: channel,
   });
 }
