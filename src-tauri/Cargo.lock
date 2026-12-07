@@ -5293,7 +5293,7 @@ dependencies = [
 
 [[package]]
 name = "wissenszentrum"
-version = "1.6.3"
+version = "1.7.0"
 dependencies = [
  "base64 0.22.1",
  "calamine",
