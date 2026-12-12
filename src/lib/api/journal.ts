@@ -4,7 +4,7 @@ import type { JournalEdit, JournalEntry, JournalInput } from "../journal";
 import { inTauri } from "./runtime";
 import { tradingPreview } from "./tradingPreview";
 
-/** Nach jeder Änderung laden alle Trading-Ansichten (und die Strategien) neu. */
+/** Nach jeder Änderung laden alle Trading-Ansichten (und die Diagramme) neu. */
 async function changed<T>(result: Promise<T>): Promise<T> {
   const value = await result;
   notifyChange("trading");

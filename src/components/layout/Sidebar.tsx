@@ -34,12 +34,12 @@ const navItems: { id: ViewId; label: string; icon: LucideIcon }[] = [
   { id: "calendar", label: "Kalender", icon: CalendarDays },
   { id: "notes", label: "Notizen", icon: NotebookText },
   { id: "docs", label: "Dokumentation", icon: BookOpen },
+  { id: "diagrams", label: "Diagramme", icon: Network },
   { id: "assistant", label: "Assistent", icon: Sparkles },
 ];
 
 const tradingItems: { id: ViewId; label: string; icon: LucideIcon }[] = [
   { id: "trading", label: "Trading", icon: TrendingUp },
-  { id: "strategies", label: "Strategien", icon: Network },
 ];
 
 interface SidebarProps {

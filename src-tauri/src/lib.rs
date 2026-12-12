@@ -20,7 +20,7 @@ mod office;
 mod profile;
 mod plans;
 mod projects;
-mod strategies;
+mod diagrams;
 mod sync;
 mod tasks;
 mod trading;
@@ -30,7 +30,7 @@ use events::{Event, EventInput};
 use docs::{DocInput, DocPage};
 use notes::{Note, NoteInput};
 use profile::{LocationInfo, Profile};
-use strategies::{EdgeInput, NodeInput, Strategy, StrategyEdge, StrategyNode};
+use diagrams::{Diagram, Doc as DiagramDoc};
 use trading::{MetalInput, NewExecution, NewTrade, Trade, TradeMeta, TradingState};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -347,6 +347,18 @@ fn open_download_page() -> Result<(), String> {
         .arg(DOWNLOAD_PAGE)
         .spawn()
         .map_err(|e| format!("Der Browser konnte nicht geöffnet werden: {e}"))?;
+    Ok(())
+}
+
+/// Öffnet eine Adresse aus einem Verweis im Standardprogramm (Browser oder Mail). Nur Web- und E-Mail-Adressen: alles
+/// andere lehnt die Prüfung ab, damit ein Verweis nie eine Datei oder ein Programm starten kann.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    let url = diagrams::check_url(&url)?;
+    std::process::Command::new("explorer")
+        .arg(&url)
+        .spawn()
+        .map_err(|e| format!("Der Link konnte nicht geöffnet werden: {e}"))?;
     Ok(())
 }
 
@@ -850,72 +862,43 @@ fn delete_doc_page(db: State<Db>, id: i64) -> Result<usize, String> {
     docs::delete_page(&conn, id)
 }
 
-// --- Strategien -------------------------------------------------------------
+// --- Diagramme --------------------------------------------------------------
 
 #[tauri::command]
-fn list_strategies(db: State<Db>) -> Result<Vec<Strategy>, String> {
+fn list_diagrams(db: State<Db>) -> Result<Vec<Diagram>, String> {
     let conn = lock(&db)?;
-    strategies::list_strategies(&conn)
+    diagrams::list_diagrams(&conn)
 }
 
 #[tauri::command]
-fn create_strategy(db: State<Db>, title: String) -> Result<i64, String> {
+fn create_diagram(db: State<Db>, title: String) -> Result<i64, String> {
     let conn = lock(&db)?;
-    strategies::create_strategy(&conn, &title)
+    diagrams::create_diagram(&conn, &title)
 }
 
 #[tauri::command]
-fn rename_strategy(db: State<Db>, id: i64, title: String) -> Result<(), String> {
+fn rename_diagram(db: State<Db>, id: i64, title: String) -> Result<(), String> {
     let conn = lock(&db)?;
-    strategies::rename_strategy(&conn, id, &title)
+    diagrams::rename_diagram(&conn, id, &title)
 }
 
 #[tauri::command]
-fn delete_strategy(db: State<Db>, id: i64) -> Result<(), String> {
+fn delete_diagram(db: State<Db>, id: i64) -> Result<(), String> {
     let conn = lock(&db)?;
-    strategies::delete_strategy(&conn, id)
+    diagrams::delete_diagram(&conn, id)
 }
 
 #[tauri::command]
-fn create_strategy_node(db: State<Db>, strategy_id: i64, input: NodeInput) -> Result<StrategyNode, String> {
+fn duplicate_diagram(db: State<Db>, id: i64) -> Result<i64, String> {
     let conn = lock(&db)?;
-    strategies::create_node(&conn, strategy_id, &input)
+    diagrams::duplicate_diagram(&conn, id)
 }
 
+/// Speichert den ganzen Inhalt eines Diagramms in einem Zug; liefert den neuen Änderungszeitpunkt.
 #[tauri::command]
-fn update_strategy_node(db: State<Db>, id: i64, input: NodeInput) -> Result<(), String> {
+fn save_diagram(db: State<Db>, id: i64, doc: DiagramDoc) -> Result<String, String> {
     let conn = lock(&db)?;
-    strategies::update_node(&conn, id, &input)
-}
-
-#[tauri::command]
-fn move_strategy_node(db: State<Db>, id: i64, x: f64, y: f64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    strategies::move_node(&conn, id, x, y)
-}
-
-#[tauri::command]
-fn delete_strategy_node(db: State<Db>, id: i64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    strategies::delete_node(&conn, id)
-}
-
-#[tauri::command]
-fn create_strategy_edge(db: State<Db>, strategy_id: i64, input: EdgeInput) -> Result<StrategyEdge, String> {
-    let conn = lock(&db)?;
-    strategies::create_edge(&conn, strategy_id, &input)
-}
-
-#[tauri::command]
-fn update_strategy_edge(db: State<Db>, id: i64, label: String, polarity: String) -> Result<(), String> {
-    let conn = lock(&db)?;
-    strategies::update_edge(&conn, id, &label, &polarity)
-}
-
-#[tauri::command]
-fn delete_strategy_edge(db: State<Db>, id: i64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    strategies::delete_edge(&conn, id)
+    diagrams::save_diagram(&conn, id, doc)
 }
 
 // --- Trading ----------------------------------------------------------------
@@ -1228,6 +1211,7 @@ pub fn run() {
             restore_backup,
             open_log_folder,
             open_download_page,
+            open_link,
             inspect_location,
             inspect_database_file,
             open_existing_database,
@@ -1288,17 +1272,12 @@ pub fn run() {
             shift_doc_page,
             place_doc_page,
             delete_doc_page,
-            list_strategies,
-            create_strategy,
-            rename_strategy,
-            delete_strategy,
-            create_strategy_node,
-            update_strategy_node,
-            move_strategy_node,
-            delete_strategy_node,
-            create_strategy_edge,
-            update_strategy_edge,
-            delete_strategy_edge,
+            list_diagrams,
+            create_diagram,
+            rename_diagram,
+            delete_diagram,
+            duplicate_diagram,
+            save_diagram,
             trading_state,
             create_trade,
             execute_order,

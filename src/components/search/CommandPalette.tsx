@@ -35,7 +35,7 @@ import type { Trade } from "../../lib/trading";
 import { formatDue } from "../../lib/tasks";
 import { useDocs } from "../../lib/useDocs";
 import { useNotes } from "../../lib/useNotes";
-import { useStrategies } from "../../lib/useStrategies";
+import { useDiagrams } from "../../lib/useDiagrams";
 import { useSync } from "../../lib/useSync";
 import { useTasks } from "../../lib/useTasks";
 import "./CommandPalette.css";
@@ -53,7 +53,7 @@ interface Entry {
 }
 
 /** Reihenfolge der Gruppen im Ergebnis */
-const GROUPS = ["Befehle", "Seiten", "Notizen", "Aufgaben", "Termine", "Trading", "Strategien"];
+const GROUPS = ["Befehle", "Seiten", "Notizen", "Aufgaben", "Termine", "Trading", "Diagramme"];
 const PER_GROUP = 5;
 const PER_GROUP_IDLE = 4;
 
@@ -68,7 +68,7 @@ interface CommandPaletteProps {
 }
 
 /**
- * Schnellzugriff (Strg K): sucht in Seiten, Notizen, Aufgaben, Terminen, Positionen und Strategien und führt Befehle
+ * Schnellzugriff (Strg K): sucht in Seiten, Notizen, Aufgaben, Terminen, Positionen und Diagrammen und führt Befehle
  * aus. Pfeiltasten wählen, Enter öffnet, Esc schließt. Das Fenster ist nur offen, solange es gebraucht wird; die Daten
  * lädt es beim Öffnen frisch.
  */
@@ -78,7 +78,7 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
   const { tasks, buckets } = useTasks();
   const { notes } = useNotes();
   const { pages } = useDocs();
-  const { strategies } = useStrategies();
+  const { diagrams } = useDiagrams();
   const sync = useSync();
 
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -122,7 +122,7 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       { id: "docs", label: "Dokumentation", icon: BookOpen, words: "wiki seiten" },
       { id: "assistant", label: "Assistent", icon: Sparkles, words: "ki chat projekte fragen" },
       { id: "trading", label: "Trading", icon: TrendingUp, words: "vermögen positionen assets depot" },
-      { id: "strategies", label: "Strategien", icon: Network, words: "graph" },
+      { id: "diagrams", label: "Diagramme", icon: Network, words: "organigramm graph zeichnung ablauf netzwerk strategie" },
     ];
     const commands: { title: string; words: string; icon: LucideIcon; hint?: string; run: () => void }[] = [
       { title: "Neue Aufgabe", words: "erstellen anlegen todo", icon: CheckSquare, run: () => openNewTask() },
@@ -249,19 +249,19 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       }
     }
 
-    // Strategien (auch ihre Knoten)
-    for (const s of strategies) {
+    // Diagramme (auch ihre Elemente)
+    for (const s of diagrams) {
       const nodeHit = idle ? undefined : s.nodes.find((n) => score(n.title, "", terms) > 0);
       push(
         {
-          key: `strategy-${s.id}`,
-          group: "Strategien",
+          key: `diagram-${s.id}`,
+          group: "Diagramme",
           icon: Network,
           title: s.title,
-          sub: nodeHit ? `Enthält „${nodeHit.title}“` : `${s.nodes.length} Knoten`,
+          sub: nodeHit ? `Enthält „${nodeHit.title}“` : `${s.nodes.length} ${s.nodes.length === 1 ? "Element" : "Elemente"}`,
           run: go(() => {
-            navigate("strategies");
-            requestOpen({ kind: "strategy", id: s.id });
+            navigate("diagrams");
+            requestOpen({ kind: "diagram", id: s.id });
           }),
         },
         idle ? tickOf(s.updatedAt) : Math.max(score(s.title, "", terms), nodeHit ? 15 : 0),
@@ -278,7 +278,7 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       out.push(...rows.slice(0, group === "Befehle" && idle ? 5 : limit));
     }
     return out;
-  }, [terms, idle, pages, notes, tasks, buckets, events, trades, strategies, sync.status?.enabled, onClose, navigate, openNewTask, openNewBucket, openEditTask, openSettings, onToggleSidebar, sync]);
+  }, [terms, idle, pages, notes, tasks, buckets, events, trades, diagrams, sync.status?.enabled, onClose, navigate, openNewTask, openNewBucket, openEditTask, openSettings, onToggleSidebar, sync]);
 
   // Auswahl bleibt innerhalb der Liste, springt bei neuer Eingabe nach oben
   useEffect(() => setActive(0), [query]);

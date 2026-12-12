@@ -58,7 +58,7 @@ export const TOPICS = Object.keys(TOPIC_LABEL) as Exclude<JournalTopic, "">[];
 /** Zeitpunkt eines Eintrags in Millisekunden (gespeichert wird UTC ohne Zeitzone). */
 export const entryTime = (e: Pick<JournalEntry, "createdAt">) => Date.parse(`${e.createdAt.replace(" ", "T")}Z`);
 
-/** Regeln für das nächste Mal: „Besser machen“-Einträge einer Strategie; der Satz „Nächstes Mal“ gilt vor der Notiz. */
+/** Regeln für das nächste Mal: „Besser machen“-Einträge eines Diagramms; der Satz „Nächstes Mal“ gilt vor der Notiz. */
 export const ruleText = (e: Pick<JournalEntry, "nextTime" | "text">) => e.nextTime.trim() || e.text;
 
 /** „vor 5 Min.“, „vor 3 Std.“, „vor 2 Tagen“, sonst Datum. */

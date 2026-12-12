@@ -7,7 +7,7 @@ import { addJournal, deleteJournal, updateJournal } from "../../lib/api/journal"
 import { formatPercent } from "../../lib/format";
 import { KINDS, KIND_LABEL, TOPICS, TOPIC_LABEL, ago, type JournalEdit, type JournalEntry, type JournalKind, type JournalTopic } from "../../lib/journal";
 import { formatPrice } from "../../lib/trading";
-import type { Strategy } from "../../lib/strategies";
+import type { Diagram } from "../../lib/diagrams";
 import "./Journal.css";
 
 const PLACEHOLDER: Record<JournalKind, string> = {
@@ -27,14 +27,14 @@ interface ComposerProps {
   initial?: JournalEntry;
   /** Beim Neuanlegen: Position und der Stand, mit dem der Eintrag gespeichert wird */
   trade?: { id: number; currency: string; price: number | null; pnlPct: number | null };
-  strategies: Strategy[];
-  /** Vorgewählte Strategie beim Neuanlegen */
+  strategies: Diagram[];
+  /** Vorgewähltes Diagramm beim Neuanlegen */
   defaultStrategyId?: number | null;
   onDone: () => void;
   autoFocus?: boolean;
 }
 
-/** Eingabe für einen neuen oder bestehenden Eintrag: Art, Text, bei „Besser machen“ auch „Nächstes Mal“ und Strategie. */
+/** Eingabe für einen neuen oder bestehenden Eintrag: Art, Text, bei „Besser machen“ auch „Nächstes Mal“ und Diagramm. */
 export function JournalComposer({ initial, trade, strategies, defaultStrategyId = null, onDone, autoFocus }: ComposerProps) {
   const [kind, setKind] = useState<JournalKind>(initial?.kind ?? "observation");
   const [text, setText] = useState(initial?.text ?? "");
@@ -46,7 +46,7 @@ export function JournalComposer({ initial, trade, strategies, defaultStrategyId 
   const area = useRef<HTMLTextAreaElement>(null);
   const strategyTouched = useRef(false);
 
-  // Die Strategien laden evtl. erst nach dem ersten Zeichnen: die Vorwahl nachziehen, solange man nichts gewählt hat
+  // Die Diagramme laden evtl. erst nach dem ersten Zeichnen: die Vorwahl nachziehen, solange man nichts gewählt hat
   useEffect(() => {
     if (!initial && !strategyTouched.current) setStrategyId(defaultStrategyId);
   }, [defaultStrategyId, initial]);
@@ -119,7 +119,7 @@ export function JournalComposer({ initial, trade, strategies, defaultStrategyId 
               strategyTouched.current = true;
               setStrategyId(e.target.value ? Number(e.target.value) : null);
             }}>
-            <option value="">Keine Strategie</option>
+            <option value="">Kein Diagramm</option>
             {strategies.map((s) => (
               <option key={s.id} value={s.id}>
                 Regel für: {s.title}
@@ -146,7 +146,7 @@ export function JournalComposer({ initial, trade, strategies, defaultStrategyId 
 
 interface RowProps {
   entry: JournalEntry;
-  strategies: Strategy[];
+  strategies: Diagram[];
   /** Zeigt die Position (Symbol) vor dem Text, z. B. in der Gesamtübersicht */
   showTrade?: boolean;
   onOpenTrade?: (id: number) => void;
@@ -225,12 +225,12 @@ interface JournalProps {
   price: number | null;
   pnlPct: number | null;
   entries: JournalEntry[];
-  strategies: Strategy[];
+  strategies: Diagram[];
 }
 
 /** Logbuch einer Position: oben neuer Eintrag, darunter die Einträge, neueste zuerst. */
 export function TradeJournal({ trade, price, pnlPct, entries, strategies }: JournalProps) {
-  // Strategien, in denen dieses Symbol vorkommt: die erste ist als Regel-Ziel vorgewählt
+  // Diagramme, in denen dieses Symbol vorkommt: die erste ist als Regel-Ziel vorgewählt
   const related = strategies.filter((s) => s.nodes.some((n) => n.symbol.trim().toUpperCase() === trade.symbol.toUpperCase()));
   const own = entries.filter((e) => e.tradeId === trade.id);
 

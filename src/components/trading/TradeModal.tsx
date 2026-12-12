@@ -14,7 +14,7 @@ import { AssetInsight } from "./AssetInsight";
 import { TradeJournal } from "./Journal";
 import { entryTime, KIND_LABEL, TOPIC_LABEL } from "../../lib/journal";
 import { useJournal } from "../../lib/useJournal";
-import { useStrategies } from "../../lib/useStrategies";
+import { useDiagrams } from "../../lib/useDiagrams";
 import { CurrencySuffix, Field, NumberField, TextSuffix, fromInput, nowInput, parseNumber } from "./fields";
 import { useQtyValue } from "./useQtyValue";
 import "./TradingModals.css";
@@ -39,7 +39,7 @@ export function TradeModal({ trade, price, quoteAt, cash, onClose }: TradeModalP
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const { entries } = useJournal();
-  const { strategies } = useStrategies();
+  const { diagrams: strategies } = useDiagrams();
   const ownEntries = entries.filter((e) => e.tradeId === trade.id);
   const relatedStrategyId = strategies.find((st) => st.nodes.some((n) => n.symbol.trim().toUpperCase() === trade.symbol.toUpperCase()))?.id ?? null;
   const toImprove = ownEntries.filter((e) => e.kind === "improve" || e.kind === "mistake");
@@ -151,7 +151,7 @@ export function TradeModal({ trade, price, quoteAt, cash, onClose }: TradeModalP
     const review = { tradeId: trade.id, topic: "" as const, price: p, pnlPct: trade.avgPrice > 0 ? (p / trade.avgPrice - 1) * 100 : null };
     void run(async () => {
       await (panel === "execute" ? executeOrder(trade.id, input) : addExecution(trade.id, input));
-      // Der Rückblick wird Teil des Logbuchs; „Besser machen“ wird zur Regel der passenden Strategie
+      // Der Rückblick wird Teil des Logbuchs; „Besser machen“ wird zur Regel des passenden Diagramms
       if (good) await addJournal({ ...review, kind: "good", text: good, nextTime: "", strategyId: null });
       if (better) await addJournal({ ...review, kind: "improve", text: better, nextTime: "", strategyId: relatedStrategyId });
     });
@@ -395,7 +395,7 @@ export function TradeModal({ trade, price, quoteAt, cash, onClose }: TradeModalP
                     <Field label="Was lief gut? (optional)" id="tp-good">
                       <textarea id="tp-good" className="field-control" rows={2} value={reviewGood} onChange={(e) => setReviewGood(e.target.value)} />
                     </Field>
-                    <Field label="Was würde ich anders machen? (optional)" id="tp-better" hint={relatedStrategyId !== null ? "Wird zur Regel der passenden Strategie." : undefined}>
+                    <Field label="Was würde ich anders machen? (optional)" id="tp-better" hint={relatedStrategyId !== null ? "Wird zur Regel des passenden Diagramms." : undefined}>
                       <textarea id="tp-better" className="field-control" rows={2} value={reviewBetter} onChange={(e) => setReviewBetter(e.target.value)} />
                     </Field>
                   </div>

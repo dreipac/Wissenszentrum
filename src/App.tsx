@@ -8,7 +8,7 @@ import { CalendarView } from "./views/CalendarView";
 import { NotesView } from "./views/NotesView";
 import { DocsView } from "./views/DocsView";
 import { TradingView } from "./views/TradingView";
-import { StrategiesView } from "./views/StrategiesView";
+import { DiagramsView } from "./views/DiagramsView";
 import { Onboarding } from "./components/onboarding/Onboarding";
 import { DialogsProvider } from "./lib/dialogs";
 import { getAppState } from "./lib/api/app";
@@ -20,6 +20,7 @@ import { SyncBanner } from "./components/sync/SyncBanner";
 import { UpdateBanner } from "./components/update/UpdateBanner";
 import { CommandPalette } from "./components/search/CommandPalette";
 import { AssistantPanel } from "./components/assistant/AssistantPanel";
+import { SettingsModal } from "./components/settings/SettingsModal";
 import "./App.css";
 
 /** Die große Ansicht des Assistenten ist das Panel selbst, das den Platz übernimmt: hier gibt es nichts zu zeigen. */
@@ -33,7 +34,7 @@ const views: Record<ViewId, ComponentType> = {
   docs: DocsView,
   assistant: AssistantPage,
   trading: TradingView,
-  strategies: StrategiesView,
+  diagrams: DiagramsView,
 };
 
 const SIDEBAR_KEY = "sidebarCollapsed";
@@ -114,7 +115,7 @@ function Main() {
 
   return (
     <NavigationContext.Provider value={go}>
-      <DialogsProvider>
+      <DialogsProvider renderSettings={(section, onClose) => <SettingsModal initial={section} onClose={onClose} />}>
         <div className="app-shell">
           <TitleBar
             sidebarCollapsed={collapsed}

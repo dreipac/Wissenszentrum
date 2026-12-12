@@ -1,0 +1,91 @@
+/* Art des Verweises: vier gleich breite Felder mit Symbol */
+.dgl-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.4rem;
+}
+
+.dgl-kind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.65rem 0.3rem 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+
+.dgl-kind:hover {
+  border-color: var(--border-strong-hover);
+  color: var(--text);
+}
+
+.dgl-kind.active {
+  border-color: var(--ink);
+  background-color: var(--bg-selected);
+  color: var(--text);
+}
+
+.dgl-search {
+  margin-bottom: 0.5rem;
+}
+
+/* Liste der möglichen Ziele */
+.dgl-list {
+  max-height: 264px;
+  margin: 0;
+  padding: 0.25rem;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+
+.dgl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+
+.dgl-item:hover {
+  background-color: var(--bg-hover);
+}
+
+.dgl-item.active {
+  background-color: var(--bg-selected);
+  box-shadow: inset 2px 0 0 var(--ink);
+}
+
+.dgl-item-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgl-item-sub {
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgl-empty {
+  padding: 1.1rem 0.7rem;
+  font-size: 0.84rem;
+}

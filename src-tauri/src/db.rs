@@ -273,6 +273,38 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         completed_at TEXT
     );
     CREATE INDEX idx_plan_steps_plan_id ON plan_steps(plan_id);",
+    // 24: Diagramme lösen die Strategien ab. Der Inhalt eines Diagramms liegt als ein JSON-Dokument in `strategies.doc`
+    // (der Editor speichert ihn in einem Zug); die bisherigen Knoten und Verbindungen werden übernommen. Die Tabelle
+    // behält ihren Namen, weil das Logbuch auf sie verweist. `strategy_nodes` und `strategy_edges` bleiben als
+    // Sicherung unberührt liegen.
+    "ALTER TABLE strategies ADD COLUMN doc TEXT NOT NULL DEFAULT '';
+    UPDATE strategies SET doc = json_object(
+        'nodes', json(COALESCE((
+            SELECT json_group_array(json_object(
+                'id', 'n' || n.id,
+                'shape', 'card',
+                'icon', CASE n.kind WHEN 'company' THEN 'building2' WHEN 'event' THEN 'zap' WHEN 'assumption' THEN 'lightbulb' WHEN 'reaction' THEN 'activity' ELSE 'shield-alert' END,
+                'color', CASE n.kind WHEN 'company' THEN 'blue' WHEN 'event' THEN 'amber' WHEN 'assumption' THEN 'purple' WHEN 'reaction' THEN 'teal' ELSE 'red' END,
+                'title', n.title,
+                'text', n.text,
+                'symbol', n.symbol,
+                'x', n.x,
+                'y', n.y,
+                'w', 210,
+                'h', 78))
+            FROM strategy_nodes n WHERE n.strategy_id = strategies.id), '[]')),
+        'edges', json(COALESCE((
+            SELECT json_group_array(json_object(
+                'id', 'e' || e.id,
+                'from', 'n' || e.from_node,
+                'to', 'n' || e.to_node,
+                'label', e.label,
+                'polarity', e.polarity,
+                'line', 'curve',
+                'dash', json(CASE WHEN e.polarity = 'negative' THEN 'true' ELSE 'false' END),
+                'arrow', 'end',
+                'color', ''))
+            FROM strategy_edges e WHERE e.strategy_id = strategies.id), '[]')));",
 ];
 
 /// Öffnet die Verbindung vor, setzt Pragmas und führt offene Migrationen aus.
@@ -460,5 +492,48 @@ mod tests {
             all_day: false,
         };
         create_event(&c, &input).unwrap();
+    }
+
+    #[test]
+    fn migration_24_turns_strategies_into_diagrams() {
+        let c = Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..23] {
+            c.execute_batch(sql).unwrap();
+        }
+        c.pragma_update(None, "user_version", 23i64).unwrap();
+        c.execute("INSERT INTO strategies (title) VALUES ('BlackRock')", []).unwrap();
+        let s = c.last_insert_rowid();
+        c.execute("INSERT INTO strategy_nodes (strategy_id, title, kind, text, symbol, x, y) VALUES (?1, 'Zinssenkung', 'event', 'Notiz', '', 80, 80)", [s]).unwrap();
+        let a = c.last_insert_rowid();
+        c.execute("INSERT INTO strategy_nodes (strategy_id, title, kind, text, symbol, x, y) VALUES (?1, 'BlackRock', 'company', '', 'BLK', 400, 120)", [s]).unwrap();
+        let b = c.last_insert_rowid();
+        c.execute("INSERT INTO strategy_edges (strategy_id, from_node, to_node, label, polarity) VALUES (?1, ?2, ?3, 'treibt', 'positive')", rusqlite::params![s, a, b]).unwrap();
+        c.execute("INSERT INTO strategy_edges (strategy_id, from_node, to_node, label, polarity) VALUES (?1, ?2, ?3, 'bremst', 'negative')", rusqlite::params![s, b, a]).unwrap();
+        c.execute("INSERT INTO strategies (title) VALUES ('Leer')", []).unwrap();
+
+        migrate(&c).unwrap();
+
+        let list = crate::diagrams::list_diagrams(&c).unwrap();
+        let d = list.iter().find(|d| d.title == "BlackRock").unwrap();
+        assert_eq!(d.nodes.len(), 2);
+        assert_eq!(d.edges.len(), 2);
+        let event = d.nodes.iter().find(|n| n.title == "Zinssenkung").unwrap();
+        assert_eq!((event.shape.as_str(), event.icon.as_str(), event.color.as_str(), event.text.as_str()), ("card", "zap", "amber", "Notiz"));
+        assert_eq!((event.x, event.y, event.w, event.h), (80.0, 80.0, 210.0, 78.0));
+        let company = d.nodes.iter().find(|n| n.title == "BlackRock").unwrap();
+        assert_eq!((company.icon.as_str(), company.symbol.as_str()), ("building2", "BLK"));
+        let treibt = d.edges.iter().find(|e| e.label == "treibt").unwrap();
+        assert_eq!((treibt.from.as_str(), treibt.to.as_str(), treibt.polarity.as_str(), treibt.dash), (event.id.as_str(), company.id.as_str(), "positive", false));
+        let bremst = d.edges.iter().find(|e| e.label == "bremst").unwrap();
+        assert!(bremst.dash, "bremsende Verbindungen waren gestrichelt");
+        // Die übernommenen Daten sind für den Editor gültig
+        assert!(crate::diagrams::validate(crate::diagrams::Doc { nodes: d.nodes.clone(), edges: d.edges.clone() }).is_ok());
+
+        let leer = list.iter().find(|d| d.title == "Leer").unwrap();
+        assert!(leer.nodes.is_empty() && leer.edges.is_empty());
+        // Die alten Tabellen bleiben als Sicherung bestehen
+        let old: i64 = c.query_row("SELECT COUNT(*) FROM strategy_nodes", [], |r| r.get(0)).unwrap();
+        assert_eq!(old, 2);
     }
 }

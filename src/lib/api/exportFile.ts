@@ -37,3 +37,25 @@ export async function saveDocx(fileName: string, build: () => Promise<Uint8Array
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
   return `${fileName}.docx`;
 }
+
+/**
+ * Speichert beliebige Bytes unter einem selbst gewählten Namen (Bilder, Vektorgrafiken). Fragt erst, wohin, und baut
+ * die Daten danach. Liefert den Ort oder null, wenn abgebrochen wurde. Im Browser-Preview wird heruntergeladen.
+ */
+export async function saveBytes(fileName: string, ext: string, label: string, mime: string, build: () => Promise<Uint8Array>): Promise<string | null> {
+  if (inTauri) {
+    const path = await save({ defaultPath: `${fileName}.${ext}`, title: `Als ${label} speichern`, filters: [{ name: label, extensions: [ext] }] });
+    if (!path) return null;
+    const bytes = await build();
+    await invoke("write_export_file", bytes, { headers: { "x-path": encodeURIComponent(path) } });
+    return path;
+  }
+  const bytes = await build();
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${fileName}.${ext}`;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return `${fileName}.${ext}`;
+}

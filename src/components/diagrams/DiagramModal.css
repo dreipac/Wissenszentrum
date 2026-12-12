@@ -1,0 +1,40 @@
+/* Auswahl der Vorlage beim Anlegen */
+.dgm-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.5rem;
+}
+
+.dgm-template {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.dgm-template:hover {
+  border-color: var(--border-strong-hover);
+  background-color: var(--bg-hover);
+}
+
+.dgm-template.active {
+  border-color: var(--ink);
+  background-color: var(--bg-selected);
+}
+
+.dgm-template-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.dgm-template-hint {
+  font-size: 0.72rem;
+  color: var(--text-faint);
+  line-height: 1.35;
+}

@@ -1,6 +1,6 @@
 //! Logbuch zu Positionen: Beobachtungen, Fehler und „besser machen“-Notizen, die während einer Position entstehen.
 //! Jeder Eintrag merkt sich Kurs und Stand der Position im Moment des Schreibens. „Besser machen“-Einträge lassen
-//! sich einer Strategie zuordnen und werden dort zu Regeln für das nächste Mal.
+//! sich einem Diagramm zuordnen und werden dort zu Regeln für das nächste Mal.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -120,7 +120,7 @@ fn check_strategy(conn: &Connection, strategy_id: Option<i64>) -> Result<(), Str
     if let Some(id) = strategy_id {
         let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM strategies WHERE id = ?1)", params![id], |r| r.get(0)).map_err(|e| e.to_string())?;
         if !exists {
-            return Err("Strategie nicht gefunden.".into());
+            return Err("Diagramm nicht gefunden.".into());
         }
     }
     Ok(())
@@ -207,7 +207,7 @@ mod tests {
         assert!(add(&c, &input(trade, "good", &"x".repeat(MAX_TEXT + 1))).is_err());
         assert!(add(&c, &JournalInput { topic: "unbekannt".into(), ..input(trade, "good", "x") }).is_err());
         assert!(add(&c, &input(trade + 99, "good", "x")).unwrap_err().contains("Position"));
-        assert!(add(&c, &JournalInput { strategy_id: Some(42), ..input(trade, "good", "x") }).unwrap_err().contains("Strategie"));
+        assert!(add(&c, &JournalInput { strategy_id: Some(42), ..input(trade, "good", "x") }).unwrap_err().contains("Diagramm"));
     }
 
     #[test]
@@ -217,7 +217,7 @@ mod tests {
         let strategy = c.last_insert_rowid();
         let e = add(&c, &JournalInput { strategy_id: Some(strategy), ..input(trade, "improve", "Regel") }).unwrap();
         assert_eq!(e.strategy_id, Some(strategy));
-        // Strategie gelöscht: der Eintrag bleibt, nur die Zuordnung fällt weg
+        // Diagramm gelöscht: der Eintrag bleibt, nur die Zuordnung fällt weg
         c.execute("DELETE FROM strategies WHERE id = ?1", params![strategy]).unwrap();
         assert_eq!(list(&c).unwrap()[0].strategy_id, None);
         // Position gelöscht: ihr Logbuch verschwindet mit

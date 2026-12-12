@@ -1,13 +1,13 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Wohin die Suche eine Ansicht schicken will: einen Termin im Kalender, eine Strategie, eine Position, eine neue Seite.
+ * Wohin die Suche eine Ansicht schicken will: einen Termin im Kalender, ein Diagramm, eine Position, eine neue Seite.
  * Wie bei notesNav/docsNav wird der Wunsch nur gelesen (peek) und nach Gebrauch gelöscht; die Ansicht erfährt ihn
  * entweder beim Start oder per Signal, wenn sie schon offen ist.
  */
 export type OpenTarget =
   | { kind: "event"; id: number; date: string }
-  | { kind: "strategy"; id: number }
+  | { kind: "diagram"; id: number }
   | { kind: "trade"; id: number }
   | { kind: "new-doc" };
 

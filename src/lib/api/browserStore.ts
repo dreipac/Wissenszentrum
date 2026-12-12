@@ -314,3 +314,106 @@ export const notesStore = {
     return before - notes.length;
   },
 };
+
+// --- Gesamter Stand für die eigenständige Seite --------------------------------
+
+/** Alles, was die eigenständige Seite in ihre Datei schreibt: Aufgaben mit Buckets und Notizen. */
+export interface WorkspaceSnapshot {
+  buckets: Bucket[];
+  tasks: Task[];
+  notes: Note[];
+}
+
+/** Aktueller Stand zum Speichern. Termin-Angaben bleiben nicht erhalten: die eigenständige Seite kennt keine Termine. */
+export function workspaceSnapshot(): WorkspaceSnapshot {
+  return {
+    buckets: buckets.map((b) => ({ ...b })),
+    tasks: tasks.map((t) => ({ ...t, eventId: null, eventOffset: null, eventTitle: null, eventStartsAt: null, eventEndsAt: null, subtasks: t.subtasks.map((s) => ({ ...s })) })),
+    notes: notes.map((n) => ({ ...n })),
+  };
+}
+
+const PRIORITIES = ["high", "medium", "low"];
+const BUCKET_COLOR_IDS: string[] = ["blue", "green", "amber", "red", "purple", "pink", "teal", "gray"];
+const asText = (v: unknown, fallback = "") => (typeof v === "string" ? v : fallback);
+const asDate = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+const asStamp = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v) ? v : utcNow());
+
+/**
+ * Ersetzt den gesamten Stand, etwa beim Laden der Datei. Nimmt auch Daten aus der vollen App (list_buckets,
+ * list_tasks, list_notes) und prüft jedes Feld, damit eine beschädigte oder fremde Datei nichts zerstört. Termine
+ * werden aufgelöst: die Fälligkeit bleibt, der Bezug zum Termin entfällt. Dateien ohne Notizen (ältere Stände) sind
+ * erlaubt. Wirft einen Text, wenn die Daten nicht passen.
+ */
+export function workspaceRestore(data: unknown): void {
+  if (typeof data !== "object" || data === null) throw "Die Datei enthält keine Aufgaben.";
+  const raw = data as { buckets?: unknown; tasks?: unknown; notes?: unknown };
+  if (!Array.isArray(raw.buckets) || !Array.isArray(raw.tasks)) throw "Die Datei enthält keine Aufgaben.";
+
+  const nextBuckets: Bucket[] = [];
+  for (const b of raw.buckets as Record<string, unknown>[]) {
+    if (typeof b?.id !== "number" || !asText(b.name).trim()) continue;
+    nextBuckets.push({
+      id: b.id,
+      name: asText(b.name).trim(),
+      color: BUCKET_COLOR_IDS.includes(asText(b.color)) ? (b.color as Bucket["color"]) : "",
+      onCompleteBucketId: typeof b.onCompleteBucketId === "number" ? b.onCompleteBucketId : null,
+    });
+  }
+  const bucketIds = new Set(nextBuckets.map((b) => b.id));
+  nextBuckets.forEach((b) => {
+    if (b.onCompleteBucketId !== null && (!bucketIds.has(b.onCompleteBucketId) || b.onCompleteBucketId === b.id)) b.onCompleteBucketId = null;
+  });
+
+  const nextTasks: Task[] = [];
+  for (const t of raw.tasks as Record<string, unknown>[]) {
+    if (typeof t?.id !== "number" || !asText(t.title).trim()) continue;
+    const start = asDate(t.startDate);
+    const due = asDate(t.dueDate);
+    nextTasks.push({
+      id: t.id,
+      bucketId: typeof t.bucketId === "number" && bucketIds.has(t.bucketId) ? t.bucketId : null,
+      title: asText(t.title).trim(),
+      description: asText(t.description),
+      priority: (PRIORITIES.includes(asText(t.priority)) ? t.priority : "medium") as Task["priority"],
+      dueDate: due,
+      startDate: due !== null && start !== null && start <= due ? start : null,
+      done: t.done === true,
+      showSubtasks: t.showSubtasks === true,
+      showDescription: t.showDescription === true,
+      eventId: null,
+      eventOffset: null,
+      eventTitle: null,
+      eventStartsAt: null,
+      eventEndsAt: null,
+      subtasks: (Array.isArray(t.subtasks) ? (t.subtasks as Record<string, unknown>[]) : [])
+        .filter((s) => typeof s?.id === "number" && asText(s.title).trim())
+        .map((s) => ({ id: s.id as number, title: asText(s.title).trim(), done: s.done === true })),
+    });
+  }
+
+  const nextNotes: Note[] = [];
+  for (const n of (Array.isArray(raw.notes) ? raw.notes : []) as Record<string, unknown>[]) {
+    if (typeof n?.id !== "number") continue;
+    const created = asStamp(n.createdAt);
+    nextNotes.push({
+      id: n.id,
+      title: asText(n.title),
+      content: asText(n.content),
+      plain: asText(n.plain),
+      folder: asText(n.folder).trim(),
+      pinned: n.pinned === true,
+      createdAt: created,
+      updatedAt: asStamp(n.updatedAt ?? created),
+    });
+  }
+
+  buckets = nextBuckets;
+  tasks = nextTasks;
+  notes = nextNotes;
+  events.length = 0;
+  nextBucketId = Math.max(0, ...nextBuckets.map((b) => b.id)) + 1;
+  nextTaskId = Math.max(0, ...nextTasks.map((t) => t.id)) + 1;
+  nextSubtaskId = Math.max(0, ...nextTasks.flatMap((t) => t.subtasks.map((s) => s.id))) + 1;
+  nextNoteId = Math.max(0, ...nextNotes.map((n) => n.id)) + 1;
+}

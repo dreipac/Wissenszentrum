@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { CheckCircle2, Circle, Flag, FolderKanban, FolderPlus, Pencil, Plus, Trash2 } from "lucide-react";
-import { SettingsModal, type SettingsSection } from "../components/settings/SettingsModal";
+import type { SettingsSection } from "../components/settings/SettingsModal";
 import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { ContextMenu, type ContextMenuItem } from "../components/ui/ContextMenu";
 import { deleteBucket, deleteTask, listBuckets, listTasks, moveTask, updateTask } from "./api/tasks";
@@ -33,8 +33,14 @@ interface Dialogs {
 
 const DialogsContext = createContext<Dialogs | null>(null);
 
+interface ProviderProps {
+  children: ReactNode;
+  /** Die Einstellungen kennt nur die volle App; die eigenständige Aufgaben-Seite hat keine und lässt das weg. */
+  renderSettings?: (section: SettingsSection | undefined, onClose: () => void) => ReactNode;
+}
+
 /** Hält die globalen Dialoge, damit sie aus jeder Ansicht und der Sidebar heraus geöffnet werden können. */
-export function DialogsProvider({ children }: { children: ReactNode }) {
+export function DialogsProvider({ children, renderSettings }: ProviderProps) {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [deleting, setDeleting] = useState<{ bucket: Bucket; count: number; error: string | null } | null>(null);
@@ -146,7 +152,7 @@ export function DialogsProvider({ children }: { children: ReactNode }) {
         <TaskModal key={dialog.task?.id ?? "new"} task={dialog.task} bucketId={dialog.bucketId} onClose={close} />
       )}
       {dialog?.kind === "bucket" && <BucketModal key={dialog.bucket?.id ?? "new"} bucket={dialog.bucket} onClose={close} />}
-      {dialog?.kind === "settings" && <SettingsModal initial={dialog.section} onClose={close} />}
+      {dialog?.kind === "settings" && renderSettings?.(dialog.section, close)}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {deletingTask && (
         <ConfirmDialog

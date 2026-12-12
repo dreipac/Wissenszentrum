@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "build:aufgaben": "vite build --config vite.aufgaben.config.ts",
     "tauri": "tauri",
     "release": "node scripts/release.mjs",
     "version:check": "node scripts/version.mjs",

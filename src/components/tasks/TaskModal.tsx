@@ -14,6 +14,7 @@ import type { CalendarEvent } from "../../lib/calendar";
 import { addDays, formatDayMonth, formatLongDay, parseDateTime, startOfDay, toDateTimeStr } from "../../lib/dates";
 import { dateInDays, eventTaskDate, priorities, priorityLabel, type Priority, type Task } from "../../lib/tasks";
 import { useTasks } from "../../lib/useTasks";
+import { standalone } from "../../lib/standalone";
 import "./TaskModal.css";
 
 interface TaskModalProps {
@@ -65,7 +66,7 @@ export function TaskModal({ task, bucketId = null, draft, onSaved, onClose }: Ta
   const [eventOffset, setEventOffset] = useState(task?.eventOffset ?? -1);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   // Fälligkeit entweder als festes Datum oder relativ zu einem Termin
-  const [byEvent, setByEvent] = useState(task?.eventId != null);
+  const [byEvent, setByEvent] = useState(!standalone && task?.eventId != null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -212,7 +213,8 @@ export function TaskModal({ task, bucketId = null, draft, onSaved, onClose }: Ta
       <div className="tm-row">
         <CalendarDays size={18} className="tm-icon" />
         <div className="tm-row-body tm-stack">
-          <div className="segmented tm-mode" role="radiogroup" aria-label="Fälligkeit festlegen">
+          {/* Termine gibt es nur in der vollen App; die eigenständige Aufgaben-Seite kennt nur feste Daten */}
+          <div className="segmented tm-mode" style={standalone ? { display: "none" } : undefined} role="radiogroup" aria-label="Fälligkeit festlegen">
             <button type="button" role="radio" aria-checked={!byEvent} className={!byEvent ? "active" : ""} onClick={() => chooseMode(false)}>
               Festes Datum
             </button>

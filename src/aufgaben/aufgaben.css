@@ -1,0 +1,150 @@
+/* Nur das, was die eigenständige Seite zusätzlich braucht. Alles andere kommt aus den Stilen der App. */
+
+/* Schalter oben rechts: zeigt die Datei und den Speicherstand, öffnet das Dateimenü */
+.az-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: 340px;
+  height: 24px;
+  margin-right: 0.75rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-app);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.az-file:hover {
+  border-color: var(--border-strong-hover);
+  color: var(--text);
+}
+
+.az-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.az-file-state {
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.az-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background-color: var(--text-faint);
+  transition: background-color 0.2s;
+}
+
+.az-dot.saved {
+  background-color: var(--positive);
+}
+
+.az-dot.saving {
+  background-color: var(--warning);
+}
+
+.az-dot.error {
+  background-color: var(--negative);
+}
+
+/* Meldung, wenn das Speichern nicht klappt: unten mittig über dem Inhalt */
+.app-body {
+  position: relative;
+}
+
+.az-banner {
+  position: absolute;
+  left: calc(50% + var(--sidebar-width) / 2);
+  bottom: 1.25rem;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  max-width: min(560px, calc(100% - 2rem));
+  padding: 0.6rem 0.75rem 0.6rem 1rem;
+  border: 1px solid var(--negative);
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-card);
+  box-shadow: var(--shadow-pop);
+  font-size: 0.85rem;
+  transform: translateX(-50%);
+}
+
+/* Willkommen und Neustart */
+.az-connect {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 1.5rem;
+  background-color: var(--bg-app);
+}
+
+.az-connect-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.9rem;
+  width: min(460px, 100%);
+  padding: 1.75rem;
+}
+
+.az-connect-card p {
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+
+.az-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.az-connect-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+  margin-top: 0.35rem;
+}
+
+.az-wide {
+  width: 100%;
+}
+
+.az-link {
+  padding: 0.2rem 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+  cursor: pointer;
+  transition: color 0.15s, text-decoration-color 0.15s;
+}
+
+.az-link:hover {
+  color: var(--text);
+  text-decoration-color: var(--text-muted);
+}
+
+@media (max-width: 859px) {
+  .az-file-state {
+    display: none;
+  }
+
+  .az-banner {
+    left: 50%;
+  }
+}

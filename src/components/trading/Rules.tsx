@@ -2,10 +2,10 @@ import { useMemo, useState } from "react";
 import { Check, ListChecks } from "lucide-react";
 import { ago, ruleText, type JournalEntry } from "../../lib/journal";
 import { useJournal } from "../../lib/useJournal";
-import { useStrategies } from "../../lib/useStrategies";
+import { useDiagrams } from "../../lib/useDiagrams";
 import "./Journal.css";
 
-/** Regeln einer Strategie: „Besser machen“-Einträge, die ihr zugeordnet sind (neueste zuerst). */
+/** Regeln eines Diagramms: „Besser machen“-Einträge, die ihr zugeordnet sind (neueste zuerst). */
 export const rulesOf = (entries: JournalEntry[], strategyId: number) => entries.filter((e) => e.kind === "improve" && e.strategyId === strategyId);
 
 interface ChecklistProps {
@@ -14,12 +14,12 @@ interface ChecklistProps {
 }
 
 /**
- * Bei „Neue Position“: die Regeln aller Strategien, in denen dieses Symbol vorkommt, als Checkliste zum Abhaken
+ * Bei „Neue Position“: die Regeln aller Diagramme, in denen dieses Symbol vorkommt, als Checkliste zum Abhaken
  * (nur zur Erinnerung, es wird nichts gespeichert).
  */
 export function RulesChecklist({ symbol }: ChecklistProps) {
   const { entries } = useJournal();
-  const { strategies } = useStrategies();
+  const { diagrams: strategies } = useDiagrams();
   const [done, setDone] = useState<Set<number>>(new Set());
   const typed = symbol.trim().toUpperCase();
 
@@ -42,9 +42,9 @@ export function RulesChecklist({ symbol }: ChecklistProps) {
     });
 
   return (
-    <section className="jr-checklist" aria-label="Regeln aus deinen Strategien">
+    <section className="jr-checklist" aria-label="Regeln aus deinen Diagrammen">
       <h3>
-        <ListChecks size={14} /> Regeln aus deinen Strategien
+        <ListChecks size={14} /> Regeln aus deinen Diagrammen
       </h3>
       {groups.map(({ strategy, rules }) => (
         <div key={strategy.id}>
@@ -65,7 +65,7 @@ export function RulesChecklist({ symbol }: ChecklistProps) {
   );
 }
 
-/** Schwebende Karte in der Strategie: die Regeln für das nächste Mal. Ohne Regeln erscheint nichts. */
+/** Schwebende Karte im Diagramm: die Regeln für das nächste Mal. Ohne Regeln erscheint nichts. */
 export function StrategyRules({ strategyId }: { strategyId: number }) {
   const { entries } = useJournal();
   const [open, setOpen] = useState(false);

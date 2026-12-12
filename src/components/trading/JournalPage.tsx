@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { NotebookPen } from "lucide-react";
 import { KINDS, KIND_LABEL, TOPICS, TOPIC_LABEL, type JournalKind, type JournalTopic } from "../../lib/journal";
 import { useJournal } from "../../lib/useJournal";
-import { useStrategies } from "../../lib/useStrategies";
+import { useDiagrams } from "../../lib/useDiagrams";
 import { JournalEntryRow } from "./Journal";
 import "./Journal.css";
 
@@ -13,7 +13,7 @@ interface JournalPageProps {
 /** Tab „Logbuch“: alle Einträge aller Positionen, filterbar nach Art und Thema – dazu die häufigsten Fehlerthemen. */
 export function JournalPage({ onOpenTrade }: JournalPageProps) {
   const { entries, loaded } = useJournal();
-  const { strategies } = useStrategies();
+  const { diagrams: strategies } = useDiagrams();
   const [kind, setKind] = useState<JournalKind | "all">("all");
   const [topic, setTopic] = useState<JournalTopic | "all">("all");
 

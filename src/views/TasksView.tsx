@@ -13,9 +13,9 @@ import { useTasks } from "../lib/useTasks";
 import "./TasksView.css";
 
 type TaskTab = "today" | "board" | "list" | "timeline";
-type StatusFilter = "all" | "open" | "done";
+export type StatusFilter = "all" | "open" | "done";
 
-const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
+export const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
   { id: "all", label: "Alle" },
   { id: "open", label: "Offen" },
   { id: "done", label: "Erledigt" },
@@ -39,7 +39,7 @@ function ListRow({ task, bucket, moves, onOpen }: { task: Task; bucket: string; 
   );
 }
 
-function ListView({ tasks, buckets }: { tasks: Task[]; buckets: Bucket[] }) {
+export function ListView({ tasks, buckets }: { tasks: Task[]; buckets: Bucket[] }) {
   const { openEditTask } = useDialogs();
   const bucketName = (id: number | null) => buckets.find((b) => b.id === id)?.name ?? "—";
 
@@ -61,7 +61,7 @@ function ListView({ tasks, buckets }: { tasks: Task[]; buckets: Bucket[] }) {
   );
 }
 
-function EmptyState() {
+export function EmptyState() {
   const { openNewTask, openNewBucket } = useDialogs();
   return (
     <div className="tasks-empty card">
@@ -82,6 +82,35 @@ function EmptyState() {
   );
 }
 
+/** Aufgaben nach Suchtext (Titel und Beschreibung) und Status. */
+export function filterTasks(tasks: Task[], query: string, status: StatusFilter): Task[] {
+  const q = query.trim().toLowerCase();
+  return tasks.filter(
+    (t) =>
+      (status === "all" || (status === "done") === t.done) &&
+      (!q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)),
+  );
+}
+
+/**
+ * Die Spalten des Boards. Die Spalte „Ohne Bucket“ erscheint nur, wenn sie gebraucht wird: es gibt lose Aufgaben oder
+ * noch gar keine Buckets. Mit `focus` bleibt nur ein Bucket (oder „none“ für lose Aufgaben) übrig.
+ */
+export function buildColumns(tasks: Task[], buckets: Bucket[], filtered: Task[], focus: number | "none" | null = null): Column[] {
+  const unassigned = tasks.some((t) => t.bucketId === null);
+  const list: Column[] = buckets
+    .filter((b) => focus === null || focus === b.id)
+    .map((b) => ({ bucket: b, name: b.name, tasks: filtered.filter((t) => t.bucketId === b.id) }));
+  if ((focus === null || focus === "none") && (unassigned || buckets.length === 0)) {
+    list.unshift({
+      bucket: null,
+      name: buckets.length === 0 ? "Aufgaben" : "Ohne Bucket",
+      tasks: filtered.filter((t) => t.bucketId === null),
+    });
+  }
+  return list;
+}
+
 export function TasksView() {
   const { tasks, buckets, loaded, error } = useTasks();
   const { openNewTask, openNewBucket, openBucketMenu, openBoardMenu } = useDialogs();
@@ -89,32 +118,9 @@ export function TasksView() {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return tasks.filter(
-      (t) =>
-        (status === "all" || (status === "done") === t.done) &&
-        (!q || t.title.toLowerCase().includes(q) || t.description.toLowerCase().includes(q)),
-    );
-  }, [tasks, query, status]);
+  const filtered = useMemo(() => filterTasks(tasks, query, status), [tasks, query, status]);
 
-  // Spalte „Ohne Bucket“ nur zeigen, wenn sie gebraucht wird: es gibt lose Aufgaben oder noch gar keine Buckets
-  const columns: Column[] = useMemo(() => {
-    const unassigned = tasks.some((t) => t.bucketId === null);
-    const list: Column[] = buckets.map((b) => ({
-      bucket: b,
-      name: b.name,
-      tasks: filtered.filter((t) => t.bucketId === b.id),
-    }));
-    if (unassigned || buckets.length === 0) {
-      list.unshift({
-        bucket: null,
-        name: buckets.length === 0 ? "Aufgaben" : "Ohne Bucket",
-        tasks: filtered.filter((t) => t.bucketId === null),
-      });
-    }
-    return list;
-  }, [tasks, buckets, filtered]);
+  const columns = useMemo(() => buildColumns(tasks, buckets, filtered), [tasks, buckets, filtered]);
 
   const doneCount = tasks.filter((t) => t.done).length;
   const subtitle =

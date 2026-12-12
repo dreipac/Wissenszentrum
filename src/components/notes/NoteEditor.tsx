@@ -22,6 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { attachFiles } from "../../lib/attachFiles";
+import { standalone } from "../../lib/standalone";
 import { FileAttachment } from "../files/FileAttachment";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { ContextMenu } from "../ui/ContextMenu";
@@ -128,7 +129,7 @@ export function NoteEditor({ note, folders }: NoteEditorProps) {
       scrollMargin: { top: 80, right: 0, bottom: 240, left: 0 },
       // Dateien aus der Zwischenablage oder per Drag & Drop als Anhang einfügen
       handlePaste: (_view, event) => {
-        const files = [...(event.clipboardData?.files ?? [])];
+        const files = standalone ? [] : [...(event.clipboardData?.files ?? [])];
         if (files.length === 0) return false;
         event.preventDefault();
         insertFiles.current(files);
@@ -136,7 +137,7 @@ export function NoteEditor({ note, folders }: NoteEditorProps) {
       },
       handleDrop: (view, event, _slice, moved) => {
         if (moved) return false;
-        const files = [...(event.dataTransfer?.files ?? [])];
+        const files = standalone ? [] : [...(event.dataTransfer?.files ?? [])];
         if (files.length === 0) return false;
         event.preventDefault();
         insertFiles.current(files, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
@@ -294,7 +295,8 @@ export function NoteEditor({ note, folders }: NoteEditorProps) {
         <ToolButton icon={Quote} label="Zitat" active={active?.quote} onClick={() => editor?.chain().focus().toggleBlockquote().run()} />
         <ToolButton icon={Code} label="Code" active={active?.code} onClick={() => editor?.chain().focus().toggleCode().run()} />
         <ToolButton icon={Link2} label="Link" active={active?.link || linkOpen} onClick={openLink} />
-        <ToolButton icon={Paperclip} label="Datei anhängen" onClick={() => fileInput.current?.click()} />
+        {/* Anhänge liegen in der Datenbank der App; die eigenständige Seite hat keine */}
+        {!standalone && <ToolButton icon={Paperclip} label="Datei anhängen" onClick={() => fileInput.current?.click()} />}
         <input
           ref={fileInput}
           type="file"
