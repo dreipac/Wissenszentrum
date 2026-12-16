@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.9.0 (16.12.2026)
+
+- Nicht synchronisieren für Diagramme, Seiten und Ordner (mit Vererbung)
+
 ## Unveröffentlicht
 
 - Nicht synchronisieren: Diagramme, Seiten und Ordner lassen sich auf diesem Rechner behalten. Beim Anlegen gibt es im Dialog den Schalter „Nicht synchronisieren“, später stellst du es bei Seiten und Ordnern im Menü („Nicht synchronisieren …“, „Wieder synchronisieren …“) und bei Diagrammen im Bearbeiten-Dialog um. Solche Einträge liegen nie im Abgleich-Ordner (auch nicht als Reste in der Datei), zählen nicht als Änderung und bleiben erhalten, wenn ein Stand von einem anderen Rechner geladen wird. Bilder und Anhänge, die nur sie brauchen, bleiben ebenfalls hier. Ein Symbol (durchgestrichene Wolke) im Baum, in Ordnern, in der Diagrammliste und im Kopf zeigt sie an.
