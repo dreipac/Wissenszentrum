@@ -3,7 +3,8 @@ import { Modal } from "../ui/Modal";
 import { Button } from "../ui/Button";
 import { SecondaryButton } from "../ui/SecondaryButton";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { createDiagram, deleteDiagram, renameDiagram, saveDiagram } from "../../lib/api/diagrams";
+import { createDiagram, deleteDiagram, renameDiagram, saveDiagram, setDiagramLocalOnly } from "../../lib/api/diagrams";
+import { LocalOnlyField } from "../sync/LocalOnly";
 import { TEMPLATES } from "../../lib/diagramTemplates";
 import type { Diagram } from "../../lib/diagrams";
 import "./DiagramModal.css";
@@ -22,6 +23,7 @@ export function DiagramModal({ diagram, onCreated, onDeleted, onClose }: Diagram
   const editing = diagram !== undefined;
   const [title, setTitle] = useState(diagram?.title ?? "");
   const [template, setTemplate] = useState("empty");
+  const [localOnly, setLocalOnly] = useState(diagram?.localOnly ?? false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -42,8 +44,12 @@ export function DiagramModal({ diagram, onCreated, onDeleted, onClose }: Diagram
   const save = () => {
     if (!title.trim()) return setError("Bitte gib einen Namen ein.");
     void run(async () => {
-      if (editing) return renameDiagram(diagram.id, title);
-      const id = await createDiagram(title);
+      if (editing) {
+        await renameDiagram(diagram.id, title);
+        if (localOnly !== diagram.localOnly) await setDiagramLocalOnly(diagram.id, localOnly);
+        return;
+      }
+      const id = await createDiagram(title, localOnly);
       const chosen = TEMPLATES.find((t) => t.id === template);
       if (chosen && chosen.id !== "empty") await saveDiagram(id, chosen.build());
       onCreated?.(id);
@@ -83,6 +89,8 @@ export function DiagramModal({ diagram, onCreated, onDeleted, onClose }: Diagram
           onKeyDown={(e) => e.key === "Enter" && save()}
         />
       </div>
+
+      <LocalOnlyField checked={localOnly} onChange={setLocalOnly} noun="Diagramm" wasSynced={editing && !diagram.localOnly} />
 
       {!editing && (
         <div className="field">

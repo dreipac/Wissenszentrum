@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CloudOff,
   ChevronDown,
   ChevronRight,
   FilePlus2,
@@ -27,6 +28,7 @@ import { DocEditor } from "../components/docs/DocEditor";
 import { DocExport } from "../components/docs/DocExport";
 import { FolderView } from "../components/docs/FolderView";
 import { MovePageModal, NewPageModal } from "../components/docs/PageModals";
+import { LocalOnlyBadge, LocalOnlyDialog } from "../components/sync/LocalOnly";
 import { deleteDocPage, placeDocPage, setDocFavorite, setDocLayout, shiftDocPage } from "../lib/api/docs";
 import { TreeDragLayer, useTreeDrag } from "../components/docs/useTreeDrag";
 import { ancestors, buildTree, descendantIds, isFolder, pageTitle, searchPages, type DocKind, type DocNode, type DocPage } from "../lib/docs";
@@ -113,6 +115,7 @@ function TreeRow({ node, expanded, activeId, onToggle, onSelect, onAdd, onMenu, 
         >
           <Icon size={15} />
           <span className={`tree-label${page.title.trim() ? "" : " untitled"}`}>{pageTitle(page)}</span>
+          {page.localEffective && <LocalOnlyBadge inherited={!page.localOnly} />}
           {page.favorite && <Star size={11} className="tree-fav" fill="currentColor" />}
         </button>
         {hasChildren && <span className="tree-count">{children.length}</span>}
@@ -162,6 +165,7 @@ export function DocsView() {
   const [query, setQuery] = useState("");
   const [dialog, setDialog] = useState<{ kind: "new"; parentId: number | null; docKind: DocKind } | { kind: "move"; page: DocPage } | null>(null);
   const [deleting, setDeleting] = useState<DocPage | null>(null);
+  const [syncing, setSyncing] = useState<DocPage | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -251,6 +255,11 @@ export function DocsView() {
     if (index > 0) items.push({ label: "Nach oben", icon: ArrowUp, onClick: () => void run(() => shiftDocPage(page.id, -1)) });
     if (index < siblings.length - 1) items.push({ label: "Nach unten", icon: ArrowDown, onClick: () => void run(() => shiftDocPage(page.id, 1)) });
     items.push(
+      {
+        label: page.localOnly ? "Wieder synchronisieren …" : page.localEffective ? "Synchronisierung …" : "Nicht synchronisieren …",
+        icon: CloudOff,
+        onClick: () => setSyncing(page),
+      },
       { label: "Verschieben …", icon: FolderInput, onClick: () => setDialog({ kind: "move", page }) },
       { label: "Löschen", icon: Trash2, onClick: () => setDeleting(page) },
     );
@@ -393,6 +402,17 @@ export function DocsView() {
                 <span className="current">{pageTitle(active)}</span>
               </nav>
               <div className="page-actions">
+                {active.localEffective && (
+                  <button
+                    type="button"
+                    className="icon-btn active"
+                    aria-label="Wird nicht synchronisiert: bleibt nur auf diesem Rechner"
+                    title={active.localOnly ? "Wird nicht synchronisiert: bleibt nur auf diesem Rechner (klicken zum Ändern)" : "Wird nicht synchronisiert, weil ein Ordner darüber es nicht wird"}
+                    onClick={() => setSyncing(active)}
+                  >
+                    <CloudOff size={16} />
+                  </button>
+                )}
                 {!isFolder(active) && (
                   <button
                     type="button"
@@ -496,6 +516,7 @@ export function DocsView() {
       {dialog?.kind === "new" && <NewPageModal kind={dialog.docKind} tree={tree} parentId={dialog.parentId} onCreated={created} onClose={() => setDialog(null)} />}
       {dialog?.kind === "move" && <MovePageModal page={dialog.page} tree={tree} onClose={() => setDialog(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {syncing && <LocalOnlyDialog page={pages.find((p) => p.id === syncing.id) ?? syncing} pages={pages} onClose={() => setSyncing(null)} />}
       {deleting && (
         <ConfirmDialog
           title={isFolder(deleting) ? "Ordner löschen?" : "Seite löschen?"}

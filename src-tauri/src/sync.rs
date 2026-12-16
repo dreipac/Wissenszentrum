@@ -11,8 +11,11 @@
 //! Ist der Ordner unverändert und lokal etwas anders, wird hochgeladen. Ist der Ordner neuer und lokal nichts
 //! anders, wird geladen. Haben beide Seiten Änderungen, gibt es einen Konflikt, den der Mensch entscheidet.
 //! Bevor etwas überschrieben wird, entsteht eine Sicherung im lokalen Datenordner.
+//!
+//! Einträge, die nicht synchronisiert werden (siehe `localonly`), fehlen im Stand im Ordner, zählen nicht zum
+//! Fingerabdruck und bleiben beim Laden eines fremden Standes auf diesem Rechner erhalten.
 
-use crate::{db, trading};
+use crate::{db, localonly, trading};
 use rusqlite::{backup::Backup, types::ValueRef, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::hash::{BuildHasher, Hasher};
@@ -130,8 +133,40 @@ impl Fnv {
     }
 }
 
-/// Fingerabdruck des Dateninhalts. Zwischenspeicher (Kurse, Tagesstände) und der API-Key zählen nicht mit.
+/// Die Abfrage, deren Zeilen in den Fingerabdruck eingehen: ohne Einträge, die nicht synchronisiert werden, und ohne die
+/// Spalte `local_only` (so ändert sich der Abdruck unveränderter Daten durch das Update, das sie einführt, nicht).
+/// Verweise auf lokale Einträge zählen als leer, denn so kommen sie im Stand im Ordner an.
+fn data_query(conn: &Connection, table: &str, scope: &localonly::Scope) -> Result<String, String> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{table}\")")).map_err(db_err)?;
+    let names: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+    let blanked = match table {
+        "trade_journal" => Some(("strategy_id", &scope.diagrams)),
+        "assistant_projects" => Some(("doc_id", &scope.pages)),
+        _ => None,
+    };
+    let columns: Vec<String> = names
+        .iter()
+        .filter(|n| n.as_str() != "local_only")
+        .map(|n| match blanked {
+            Some((column, ids)) if column == n => format!("CASE WHEN \"{n}\" IN ({}) THEN NULL ELSE \"{n}\" END", localonly::list(ids)),
+            _ => format!("\"{n}\""),
+        })
+        .collect();
+    let filter = match table {
+        "settings" => format!(" WHERE key <> '{KEY_API}'"),
+        "doc_pages" => format!(" WHERE id NOT IN ({})", localonly::list(&scope.pages)),
+        "strategies" => format!(" WHERE id NOT IN ({})", localonly::list(&scope.diagrams)),
+        "doc_images" => format!(" WHERE id NOT IN ({})", localonly::list(&scope.images)),
+        "attachments" => format!(" WHERE id NOT IN ({})", localonly::list(&scope.files)),
+        _ => String::new(),
+    };
+    Ok(format!("SELECT {} FROM \"{table}\"{filter} ORDER BY rowid", columns.join(", ")))
+}
+
+/// Fingerabdruck des Dateninhalts. Zwischenspeicher (Kurse, Tagesstände), der API-Key und Einträge, die nicht
+/// synchronisiert werden, zählen nicht mit.
 pub fn fingerprint(conn: &Connection) -> Result<String, String> {
+    let scope = localonly::scope(conn)?;
     let mut hash = Fnv::new();
     let mut stmt = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -140,11 +175,7 @@ pub fn fingerprint(conn: &Connection) -> Result<String, String> {
     for table in tables.iter().filter(|t| !VOLATILE_TABLES.contains(&t.as_str())) {
         hash.write(table.as_bytes());
         hash.byte(0xFE);
-        let sql = if table == "settings" {
-            format!("SELECT * FROM settings WHERE key <> '{KEY_API}' ORDER BY rowid")
-        } else {
-            format!("SELECT * FROM \"{table}\" ORDER BY rowid")
-        };
+        let sql = data_query(conn, table, &scope)?;
         let mut stmt = conn.prepare(&sql).map_err(db_err)?;
         let columns = stmt.column_count();
         let mut rows = stmt.query([]).map_err(db_err)?;
@@ -285,9 +316,11 @@ pub fn push(conn: &Connection, cfg: &mut SyncConfig) -> Result<Manifest, String>
 
     replace_file(&dir.join(SNAPSHOT_FILE), |tmp| {
         vacuum_into(conn, tmp)?;
-        // Der API-Key bleibt auf diesem Rechner
+        // Der API-Key und alles, was nicht synchronisiert wird, bleibt auf diesem Rechner
         let copy = Connection::open(tmp).map_err(db_err)?;
         copy.execute("DELETE FROM settings WHERE key = ?1", [KEY_API]).map_err(db_err)?;
+        localonly::strip(&copy)?;
+        drop(copy);
         Ok(())
     })?;
     let size_bytes = std::fs::metadata(dir.join(SNAPSHOT_FILE)).map_err(|e| e.to_string())?.len();
@@ -331,7 +364,7 @@ pub fn pull(conn: &mut Connection, cfg: &mut SyncConfig, backup_dir: &Path, remo
 }
 
 fn restore_from(conn: &mut Connection, cfg: &mut SyncConfig, backup_dir: &Path, copy: &Path, remote: &Manifest) -> Result<(), String> {
-    load_snapshot(conn, backup_dir, copy, "Der Stand im Ordner", "sicherung-vor-laden-")?;
+    load_snapshot(conn, backup_dir, copy, "Der Stand im Ordner", "sicherung-vor-laden-", true)?;
     cfg.base_revision = Some(remote.revision.clone());
     cfg.synced_fingerprint = Some(fingerprint(conn)?);
     cfg.last_synced_at = Some(now_utc(conn)?);
@@ -341,7 +374,9 @@ fn restore_from(conn: &mut Connection, cfg: &mut SyncConfig, backup_dir: &Path, 
 /// Ersetzt den Inhalt der lokalen Datenbank durch eine Datei. Die Datei wird zuerst geprüft (unbeschädigt, Datenbank
 /// dieser App, nicht neuer als die App), der lokale Stand vorher gesichert und der eigene API-Key behalten.
 /// `what` benennt die Quelle in Fehlermeldungen, `backup_prefix` den Namen der Sicherung des lokalen Stands.
-pub(crate) fn load_snapshot(conn: &mut Connection, backup_dir: &Path, copy: &Path, what: &str, backup_prefix: &str) -> Result<(), String> {
+/// `keep_local`: Einträge, die nicht synchronisiert werden, bleiben erhalten (beim Laden aus dem Abgleich-Ordner, in dem sie
+/// nie liegen). Beim Zurückspielen einer eigenen Sicherungsdatei ist es aus, denn sie enthält alles und ersetzt alles.
+pub(crate) fn load_snapshot(conn: &mut Connection, backup_dir: &Path, copy: &Path, what: &str, backup_prefix: &str, keep_local: bool) -> Result<(), String> {
     let src = Connection::open_with_flags(copy, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|_| format!("{what} ist keine Datenbank des Wissenszentrums."))?;
     let check: String = src.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| format!("{what} ist beschädigt."))?;
     if check != "ok" {
@@ -362,6 +397,7 @@ pub(crate) fn load_snapshot(conn: &mut Connection, backup_dir: &Path, copy: &Pat
     prune_backups(backup_dir, backup_prefix);
 
     let key = trading::get_setting(conn, KEY_API)?;
+    let rescue = if keep_local { Some(localonly::save(conn)?) } else { None };
     {
         let backup = Backup::new(&src, conn).map_err(db_err)?;
         backup.run_to_completion(128, Duration::from_millis(0), None).map_err(db_err)?;
@@ -370,6 +406,9 @@ pub(crate) fn load_snapshot(conn: &mut Connection, backup_dir: &Path, copy: &Pat
     db::init(conn).map_err(db_err)?;
     if let Some(key) = key {
         trading::set_setting(conn, KEY_API, &key)?;
+    }
+    if let Some(rescue) = rescue {
+        localonly::restore(conn, &rescue).map_err(|e| format!("Die Einträge, die nicht synchronisiert werden, konnten nicht zurückgeholt werden: {e} Dein vorheriger Stand liegt gesichert im Datenordner (\"{backup_prefix}…\")."))?;
     }
     Ok(())
 }
@@ -742,7 +781,7 @@ mod tests {
         // Nach der Sicherung ändert sich etwas, dann wird zurückgespielt
         add_bucket(&a, "Neu");
         trading::set_setting(&a.conn, KEY_API, "geheim-neu").unwrap();
-        load_snapshot(&mut a.conn, &a.backups, &file, "Die Datei", "sicherung-vor-wiederherstellen-").unwrap();
+        load_snapshot(&mut a.conn, &a.backups, &file, "Die Datei", "sicherung-vor-wiederherstellen-", false).unwrap();
         assert_eq!(buckets(&a), ["Alt"]);
         assert_eq!(trading::get_setting(&a.conn, KEY_API).unwrap().as_deref(), Some("geheim-neu"), "eigener Key bleibt");
         let saved: Vec<String> = std::fs::read_dir(&a.backups).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -757,18 +796,156 @@ mod tests {
 
         let text = tmp.0.join("text.db");
         std::fs::write(&text, "das ist keine Datenbank, nur Text, lang genug für einen Header ......................").unwrap();
-        assert!(load_snapshot(&mut a.conn, &a.backups, &text, "Die Datei", "x-").is_err());
+        assert!(load_snapshot(&mut a.conn, &a.backups, &text, "Die Datei", "x-", false).is_err());
 
         let foreign = tmp.0.join("fremd.db");
         Connection::open(&foreign).unwrap().execute_batch("CREATE TABLE t (a INTEGER);").unwrap();
-        let err = load_snapshot(&mut a.conn, &a.backups, &foreign, "Die Datei", "x-").unwrap_err();
+        let err = load_snapshot(&mut a.conn, &a.backups, &foreign, "Die Datei", "x-", false).unwrap_err();
         assert!(err.contains("keine Datenbank"), "{err}");
 
         let newer = tmp.0.join("neu.db");
         Connection::open(&newer).unwrap().pragma_update(None, "user_version", (db::MIGRATIONS.len() + 1) as i64).unwrap();
-        let err = load_snapshot(&mut a.conn, &a.backups, &newer, "Die Datei", "x-").unwrap_err();
+        let err = load_snapshot(&mut a.conn, &a.backups, &newer, "Die Datei", "x-", false).unwrap_err();
         assert!(err.contains("neueren Version"), "{err}");
 
         assert_eq!(buckets(&a), ["Bleibt"], "lokale Daten sind unverändert");
+    }
+
+    // --- Einträge, die nicht synchronisiert werden -----------------------------------
+
+    const SECRET: &str = "GEHEIMER-INHALT-4711";
+
+    fn add_page(d: &Device, parent: Option<i64>, title: &str, content: &str, local: bool) -> i64 {
+        let page = crate::docs::create_page_with(&d.conn, parent, title, if content.is_empty() { "folder" } else { "page" }, local).unwrap();
+        d.conn.execute("UPDATE doc_pages SET content = ?1, plain = ?1 WHERE id = ?2", rusqlite::params![content, page.id]).unwrap();
+        page.id
+    }
+
+    fn page_titles(d: &Device) -> Vec<String> {
+        crate::docs::list_pages(&d.conn).unwrap().into_iter().map(|p| p.title).collect()
+    }
+
+    #[test]
+    fn local_entries_never_reach_the_folder_not_even_as_leftover_bytes() {
+        let tmp = TempDir::new("local-push");
+        let shared = tmp.0.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let mut a = device(&tmp.0, "a", &shared);
+        add_page(&a, None, "Offen", "<p>sichtbar</p>", false);
+        let folder = add_page(&a, None, "Privat", "", true);
+        let secret = add_page(&a, Some(folder), "Innen", &format!("<p>{SECRET}</p><img data-image-id=\"1\">"), false);
+        a.conn.execute("INSERT INTO doc_images (id, mime, data) VALUES (1, 'image/png', ?1)", [SECRET.as_bytes()]).unwrap();
+        let diagram = crate::diagrams::create_diagram_with(&a.conn, SECRET, true).unwrap();
+        a.conn.execute("INSERT INTO assistant_projects (name, doc_id) VALUES ('Projekt', ?1)", [secret]).unwrap();
+        assert!(secret > 0 && diagram > 0);
+
+        assert_eq!(tick_all(&mut a), (Plan::Push, Some(Acted::Pushed)));
+        let bytes = std::fs::read(shared.join(SNAPSHOT_FILE)).unwrap();
+        assert!(!bytes.windows(SECRET.len()).any(|w| w == SECRET.as_bytes()), "der Inhalt liegt nirgends in der Datei");
+
+        let snap = Connection::open(shared.join(SNAPSHOT_FILE)).unwrap();
+        let titles: Vec<String> = snap.prepare("SELECT title FROM doc_pages").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(titles, ["Offen"]);
+        let images: i64 = snap.query_row("SELECT COUNT(*) FROM doc_images", [], |r| r.get(0)).unwrap();
+        let diagrams: i64 = snap.query_row("SELECT COUNT(*) FROM strategies", [], |r| r.get(0)).unwrap();
+        assert_eq!((images, diagrams), (0, 0));
+        let project_doc: Option<i64> = snap.query_row("SELECT doc_id FROM assistant_projects", [], |r| r.get(0)).unwrap();
+        assert_eq!(project_doc, None, "Verweise auf Lokales sind im Stand leer");
+
+        // Lokal ist alles noch da
+        assert_eq!(page_titles(&a), ["Offen", "Privat", "Innen"]);
+        assert_eq!(plan(&a), Plan::UpToDate);
+    }
+
+    #[test]
+    fn editing_local_entries_is_not_a_change_but_switching_is() {
+        let tmp = TempDir::new("local-fp");
+        let shared = tmp.0.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let mut a = device(&tmp.0, "a", &shared);
+        let open = add_page(&a, None, "Offen", "<p>x</p>", false);
+        let local = add_page(&a, None, "Privat", "<p>y</p>", true);
+        tick_all(&mut a);
+        assert_eq!(plan(&a), Plan::UpToDate);
+
+        a.conn.execute("UPDATE doc_pages SET content = '<p>neu</p>', title = 'Privat 2' WHERE id = ?1", [local]).unwrap();
+        crate::diagrams::create_diagram_with(&a.conn, "Lokal", true).unwrap();
+        assert_eq!(plan(&a), Plan::UpToDate, "nur Lokales geändert: nichts abzugleichen");
+
+        // Wird etwas Synchronisiertes zu Lokalem (oder umgekehrt), ändert sich der Inhalt im Ordner
+        crate::docs::set_local_only(&a.conn, open, true, false).unwrap();
+        assert_eq!(plan(&a), Plan::Push);
+        tick_all(&mut a);
+        crate::docs::set_local_only(&a.conn, local, false, false).unwrap();
+        assert_eq!(plan(&a), Plan::Push);
+    }
+
+    #[test]
+    fn loading_a_foreign_state_keeps_the_local_entries() {
+        let tmp = TempDir::new("local-pull");
+        let shared = tmp.0.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        let mut home = device(&tmp.0, "pc", &shared);
+        let mut school = device(&tmp.0, "laptop", &shared);
+
+        // Beide haben denselben Anfang
+        add_page(&home, None, "Gemeinsam", "<p>g</p>", false);
+        tick_all(&mut home);
+        resolve(&mut school.conn, &mut school.cfg, &school.backups, false).unwrap();
+
+        // Der Laptop hat eigene, lokale Einträge, auch mit einem Bild
+        let folder = add_page(&school, None, "Nur Laptop", "", true);
+        let inner = add_page(&school, Some(folder), "Notizen", "<img data-image-id=\"1\">", false);
+        school.conn.execute("INSERT INTO doc_images (id, mime, data) VALUES (1, 'image/png', x'0a0b')", []).unwrap();
+        let diagram = crate::diagrams::create_diagram_with(&school.conn, "Organigramm", true).unwrap();
+        school.conn.execute("INSERT INTO assistant_projects (name, doc_id) VALUES ('P', ?1)", [inner]).unwrap();
+        // Das Projekt ist ein gemeinsamer Eintrag: Der Laptop lädt es hoch, zuhause wird es geladen
+        assert_eq!(tick_all(&mut school), (Plan::Push, Some(Acted::Pushed)));
+        assert_eq!(tick_all(&mut home), (Plan::Pull, Some(Acted::Pulled)));
+
+        // Zuhause kommt Neues dazu (mit derselben nächsten ID wie der lokale Ordner), der Laptop lädt es
+        add_page(&home, None, "Neu von zuhause", "<p>n</p>", false);
+        add_page(&home, None, "Noch eine", "<p>m</p>", false);
+        tick_all(&mut home);
+        assert_eq!(tick_all(&mut school), (Plan::Pull, Some(Acted::Pulled)));
+
+        let titles = page_titles(&school);
+        for expected in ["Gemeinsam", "Neu von zuhause", "Noch eine", "Nur Laptop", "Notizen"] {
+            assert!(titles.contains(&expected.to_string()), "{expected} fehlt: {titles:?}");
+        }
+        let pages = crate::docs::list_pages(&school.conn).unwrap();
+        let notes = pages.iter().find(|p| p.title == "Notizen").unwrap();
+        let folder_now = pages.iter().find(|p| p.title == "Nur Laptop").unwrap();
+        assert_eq!(notes.parent_id, Some(folder_now.id));
+        assert!(notes.local_effective);
+        let image_id: i64 = school.conn.query_row("SELECT id FROM doc_images WHERE data = x'0a0b'", [], |r| r.get(0)).unwrap();
+        assert!(notes.content.contains(&format!("data-image-id=\"{image_id}\"")));
+        let d = crate::diagrams::list_diagrams(&school.conn).unwrap();
+        assert!(d.iter().any(|x| x.title == "Organigramm" && x.local_only) && diagram > 0);
+        let project_doc: Option<i64> = school.conn.query_row("SELECT doc_id FROM assistant_projects", [], |r| r.get(0)).unwrap();
+        assert_eq!(project_doc, Some(notes.id), "das Projekt zeigt wieder auf die lokale Seite");
+
+        // Danach ist wieder alles abgeglichen, und zuhause fehlt weiterhin alles Lokale
+        assert_eq!(plan(&school), Plan::UpToDate);
+        assert_eq!(tick_all(&mut school), (Plan::UpToDate, None));
+        assert!(!page_titles(&home).contains(&"Nur Laptop".to_string()));
+        assert_eq!(plan(&home), Plan::UpToDate);
+    }
+
+    #[test]
+    fn restoring_a_backup_file_replaces_everything_including_local_entries() {
+        let tmp = TempDir::new("local-restore");
+        let mut a = device(&tmp.0, "a", &tmp.0);
+        add_page(&a, None, "Privat", "<p>p</p>", true);
+        let file = tmp.0.join("sicherung.db");
+        export_snapshot(&a.conn, &file).unwrap();
+        let backup = Connection::open(&file).unwrap();
+        let in_backup: i64 = backup.query_row("SELECT COUNT(*) FROM doc_pages", [], |r| r.get(0)).unwrap();
+        assert_eq!(in_backup, 1, "die eigene Sicherung enthält alles");
+        drop(backup);
+
+        add_page(&a, None, "Später", "<p>s</p>", true);
+        load_snapshot(&mut a.conn, &a.backups, &file, "Die Datei", "sicherung-vor-wiederherstellen-", false).unwrap();
+        assert_eq!(page_titles(&a), ["Privat"], "so wie die Datei, ohne doppelte Einträge");
     }
 }

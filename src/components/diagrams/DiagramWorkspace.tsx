@@ -40,6 +40,7 @@ import { formatNoteTime } from "../../lib/notes";
 import { DiagramCanvas, type CanvasHandle, type Editing, type MenuRequest } from "./DiagramCanvas";
 import { LinkModal } from "./LinkModal";
 import { useLinks } from "../../lib/diagramLinks";
+import { LocalOnlyBadge } from "../sync/LocalOnly";
 import { Inspector } from "./Inspector";
 import { useDiagramCommands } from "./useDiagramCommands";
 import { useDiagramEditor } from "./useDiagramEditor";
@@ -209,6 +210,7 @@ export function DiagramWorkspace({ diagram, onEditDiagram }: WorkspaceProps) {
         <div className="dg-head-text">
           <div className="dg-title-row">
             <h2 className="dg-title">{diagram.title}</h2>
+            {diagram.localOnly && <LocalOnlyBadge />}
             <button type="button" className="icon-btn" aria-label="Diagramm bearbeiten" title="Umbenennen oder löschen" onClick={onEditDiagram}>
               <Pencil size={14} />
             </button>

@@ -28,6 +28,12 @@ pub struct DocPage {
     pub kind: String,
     /// Breite des Inhalts: `normal` (schmale Spalte in der Mitte) oder `wide` (volle Breite ab dem linken Rand)
     pub layout: String,
+    /// Nicht synchronisieren: gilt für diesen Eintrag selbst (und damit für alles darin)
+    pub local_only: bool,
+    /// Bleibt auf diesem Rechner, weil er selbst oder ein Ordner darüber nicht synchronisiert wird
+    pub local_effective: bool,
+    /// Der Ordner darüber, von dem der Eintrag das erbt (leer, wenn er es selbst gesetzt hat oder gar nicht lokal ist)
+    pub local_from: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -41,7 +47,7 @@ pub struct DocInput {
     pub plain: String,
 }
 
-const COLUMNS: &str = "id, parent_id, title, content, plain, position, favorite, created_at, updated_at, kind, layout";
+const COLUMNS: &str = "id, parent_id, title, content, plain, position, favorite, created_at, updated_at, kind, layout, local_only";
 const KINDS: [&str; 2] = ["page", "folder"];
 const LAYOUTS: [&str; 2] = ["normal", "wide"];
 
@@ -58,6 +64,9 @@ fn row_to_page(row: &Row) -> rusqlite::Result<DocPage> {
         updated_at: row.get(8)?,
         kind: row.get(9)?,
         layout: row.get(10)?,
+        local_only: row.get::<_, i64>(11)? != 0,
+        local_effective: row.get::<_, i64>(11)? != 0,
+        local_from: None,
     })
 }
 
@@ -74,8 +83,41 @@ fn clean_title(title: &str) -> Result<String, String> {
 }
 
 pub fn get_page(conn: &Connection, id: i64) -> Result<DocPage, String> {
-    conn.query_row(&format!("SELECT {COLUMNS} FROM doc_pages WHERE id = ?1"), params![id], row_to_page)
-        .map_err(|_| "Seite nicht gefunden.".to_string())
+    let mut page = conn
+        .query_row(&format!("SELECT {COLUMNS} FROM doc_pages WHERE id = ?1"), params![id], row_to_page)
+        .map_err(|_| "Seite nicht gefunden.".to_string())?;
+    if !page.local_only {
+        if let Some(from) = local_ancestor(conn, page.parent_id)? {
+            page.local_effective = true;
+            page.local_from = Some(from);
+        }
+    }
+    Ok(page)
+}
+
+/// Der nächste Ordner ab `start` aufwärts (einschließlich), der nicht synchronisiert wird.
+fn local_ancestor(conn: &Connection, start: Option<i64>) -> Result<Option<i64>, String> {
+    let mut cursor = start;
+    let mut guard = 0;
+    while let Some(id) = cursor {
+        let (parent, local): (Option<i64>, i64) = conn
+            .query_row("SELECT parent_id, local_only FROM doc_pages WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|_| "Seite nicht gefunden.".to_string())?;
+        if local != 0 {
+            return Ok(Some(id));
+        }
+        cursor = parent;
+        guard += 1;
+        if guard > MAX_DEPTH + 2 {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+/// Wird dieser Eintrag (oder ein Ordner darüber) nicht synchronisiert?
+pub fn is_local(conn: &Connection, id: i64) -> Result<bool, String> {
+    Ok(local_ancestor(conn, Some(id))?.is_some())
 }
 
 /// Alle Seiten, sortiert nach Elternteil und Reihenfolge (die Anzeige baut daraus den Baum).
@@ -83,7 +125,28 @@ pub fn list_pages(conn: &Connection) -> Result<Vec<DocPage>, String> {
     let sql = format!("SELECT {COLUMNS} FROM doc_pages ORDER BY COALESCE(parent_id, 0), position, id");
     let mut stmt = conn.prepare(&sql).map_err(db_err)?;
     let rows = stmt.query_map([], row_to_page).map_err(db_err)?;
-    rows.collect::<Result<_, _>>().map_err(db_err)
+    let mut pages: Vec<DocPage> = rows.collect::<Result<_, _>>().map_err(db_err)?;
+    // Vererbung: ein Eintrag unter einem lokalen Ordner ist selbst lokal. Die Liste ist nach Elternteil sortiert, nicht
+    // nach Tiefe; darum wird der Baum über die Eltern-IDs abgelaufen.
+    let direct: std::collections::HashMap<i64, (Option<i64>, bool)> = pages.iter().map(|p| (p.id, (p.parent_id, p.local_only))).collect();
+    for page in pages.iter_mut().filter(|p| !p.local_only) {
+        let mut cursor = page.parent_id;
+        let mut steps = 0;
+        while let Some(id) = cursor {
+            let Some(&(parent, local)) = direct.get(&id) else { break };
+            if local {
+                page.local_effective = true;
+                page.local_from = Some(id);
+                break;
+            }
+            cursor = parent;
+            steps += 1;
+            if steps > MAX_DEPTH + 2 {
+                break;
+            }
+        }
+    }
+    Ok(pages)
 }
 
 fn parent_of(conn: &Connection, id: i64) -> Result<Option<i64>, String> {
@@ -126,6 +189,12 @@ fn next_position(conn: &Connection, parent_id: Option<i64>) -> Result<i64, Strin
 }
 
 pub fn create_page(conn: &Connection, parent_id: Option<i64>, title: &str, kind: &str) -> Result<DocPage, String> {
+    create_page_with(conn, parent_id, title, kind, false)
+}
+
+/// Wie `create_page`; `local_only` legt den Eintrag so an, dass er nicht synchronisiert wird. Unter einem Ordner, der nicht
+/// synchronisiert wird, ist ohnehin alles lokal.
+pub fn create_page_with(conn: &Connection, parent_id: Option<i64>, title: &str, kind: &str, local_only: bool) -> Result<DocPage, String> {
     let title = clean_title(title)?;
     if !KINDS.contains(&kind) {
         return Err("Unbekannte Art des Eintrags.".into());
@@ -137,8 +206,8 @@ pub fn create_page(conn: &Connection, parent_id: Option<i64>, title: &str, kind:
     }
     let position = next_position(conn, parent_id)?;
     conn.execute(
-        "INSERT INTO doc_pages (parent_id, title, position, kind) VALUES (?1, ?2, ?3, ?4)",
-        params![parent_id, title, position, kind],
+        "INSERT INTO doc_pages (parent_id, title, position, kind, local_only) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![parent_id, title, position, kind, local_only as i64],
     )
         .map_err(db_err)?;
     get_page(conn, conn.last_insert_rowid())
@@ -184,6 +253,43 @@ pub fn set_layout(conn: &Connection, id: i64, layout: &str) -> Result<(), String
     Ok(())
 }
 
+/// Stellt ein, ob der Eintrag auf diesem Rechner bleibt. Ein Ordner nimmt alles darin mit. Wird die Einstellung zurückgenommen,
+/// gilt `with_children`: auch bei allem darin zurücknehmen (sonst behalten Einträge ihr eigenes Merkmal).
+/// Unter einem Ordner, der nicht synchronisiert wird, lässt es sich nicht zurücknehmen. Liefert die Zahl der geänderten Einträge.
+pub fn set_local_only(conn: &Connection, id: i64, local_only: bool, with_children: bool) -> Result<usize, String> {
+    parent_of(conn, id)?;
+    if !local_only {
+        if let Some(from) = local_ancestor(conn, parent_of(conn, id)?)? {
+            let name: String = conn.query_row("SELECT title FROM doc_pages WHERE id = ?1", params![from], |r| r.get(0)).map_err(db_err)?;
+            let name = if name.trim().is_empty() { "ein Ordner darüber".to_string() } else { format!("„{}“", name.trim()) };
+            return Err(format!("{name} wird nicht synchronisiert, deshalb bleibt auch dieser Eintrag auf diesem Rechner. Ändere es dort oder verschiebe den Eintrag."));
+        }
+    }
+    let flag = local_only as i64;
+    let mut changed = conn.execute("UPDATE doc_pages SET local_only = ?1 WHERE id = ?2 AND local_only <> ?1", params![flag, id]).map_err(db_err)?;
+    if !local_only && with_children {
+        let mut stack = vec![id];
+        while let Some(node) = stack.pop() {
+            let mut stmt = conn.prepare("SELECT id FROM doc_pages WHERE parent_id = ?1").map_err(db_err)?;
+            let kids: Vec<i64> = stmt.query_map(params![node], |r| r.get(0)).map_err(db_err)?.collect::<Result<_, _>>().map_err(db_err)?;
+            for kid in kids {
+                changed += conn.execute("UPDATE doc_pages SET local_only = 0 WHERE id = ?1 AND local_only <> 0", params![kid]).map_err(db_err)?;
+                stack.push(kid);
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// Verlässt ein lokaler Eintrag (selbst oder durch den Ordner) seinen lokalen Ordner Richtung synchronisiert, bekommt er sein
+/// eigenes Merkmal, damit er nicht unbemerkt hochgeladen wird. `was_local` ist der Zustand vor dem Verschieben.
+fn keep_local_after_move(conn: &Connection, id: i64, was_local: bool) -> Result<(), String> {
+    if was_local && !is_local(conn, id)? {
+        conn.execute("UPDATE doc_pages SET local_only = 1 WHERE id = ?1", params![id]).map_err(db_err)?;
+    }
+    Ok(())
+}
+
 /// Hängt die Seite ans Ende unter einen anderen Elternteil (None = Hauptebene).
 /// Darf die Seite unter diesen Elternteil? Nicht in sich selbst oder einen eigenen Nachfolger, nicht tiefer als erlaubt.
 fn check_move(conn: &Connection, id: i64, new_parent: Option<i64>) -> Result<(), String> {
@@ -206,6 +312,7 @@ fn check_move(conn: &Connection, id: i64, new_parent: Option<i64>) -> Result<(),
 /// innerhalb desselben Elternteils, dann ändert sich nur die Reihenfolge. Das ist die Grundlage fürs Ziehen im Baum.
 pub fn place_page(conn: &Connection, id: i64, new_parent: Option<i64>, index: usize) -> Result<(), String> {
     let current = parent_of(conn, id)?;
+    let was_local = is_local(conn, id)?;
     if current != new_parent {
         check_move(conn, id, new_parent)?;
     }
@@ -220,6 +327,7 @@ pub fn place_page(conn: &Connection, id: i64, new_parent: Option<i64>, index: us
     }
     if current != new_parent {
         renumber(conn, current)?;
+        keep_local_after_move(conn, id, was_local)?;
     }
     Ok(())
 }
@@ -230,10 +338,12 @@ pub fn move_page(conn: &Connection, id: i64, new_parent: Option<i64>) -> Result<
         return Ok(());
     }
     check_move(conn, id, new_parent)?;
+    let was_local = is_local(conn, id)?;
     let position = next_position(conn, new_parent)?;
     conn.execute("UPDATE doc_pages SET parent_id = ?1, position = ?2 WHERE id = ?3", params![new_parent, position, id])
         .map_err(db_err)?;
-    renumber(conn, current)
+    renumber(conn, current)?;
+    keep_local_after_move(conn, id, was_local)
 }
 
 /// Verschiebt die Seite um einen Platz nach oben (-1) oder unten (+1) unter demselben Elternteil.
@@ -294,7 +404,7 @@ pub fn get_image(conn: &Connection, id: i64) -> Result<(String, Vec<u8>), String
 }
 
 /// IDs aller Bilder, auf die der Text einer Seite verweist (`data-image-id="12"`).
-fn referenced_image_ids(content: &str) -> Vec<i64> {
+pub(crate) fn referenced_image_ids(content: &str) -> Vec<i64> {
     const MARK: &str = "data-image-id=\"";
     let mut ids = Vec::new();
     let mut rest = content;
@@ -566,5 +676,73 @@ mod tests {
         assert!(place_page(&c, a.id, Some(b.id), 0).is_err());
         assert!(place_page(&c, a.id, Some(a.id), 0).is_err());
         assert!(place_page(&c, 999, None, 0).is_err());
+    }
+
+    #[test]
+    fn local_only_is_inherited_by_everything_inside_a_folder() {
+        let c = conn();
+        let folder = create_page_with(&c, None, "Privat", "folder", true).unwrap();
+        let inner = create_page(&c, Some(folder.id), "Innen", "page").unwrap();
+        let deep_folder = create_page(&c, Some(folder.id), "Tiefer", "folder").unwrap();
+        let deep = create_page(&c, Some(deep_folder.id), "Ganz tief", "page").unwrap();
+        let open = create_page(&c, None, "Offen", "page").unwrap();
+
+        let pages = list_pages(&c).unwrap();
+        let by = |id: i64| pages.iter().find(|p| p.id == id).unwrap();
+        assert!(by(folder.id).local_only && by(folder.id).local_effective && by(folder.id).local_from.is_none());
+        for id in [inner.id, deep_folder.id, deep.id] {
+            assert!(!by(id).local_only, "geerbt, nicht selbst gesetzt");
+            assert!(by(id).local_effective && by(id).local_from == Some(folder.id));
+        }
+        assert!(!by(open.id).local_effective);
+        assert!(get_page(&c, deep.id).unwrap().local_effective, "get_page rechnet dasselbe");
+
+        // Unter einem lokalen Ordner lässt es sich nicht zurücknehmen
+        let err = set_local_only(&c, inner.id, false, false).unwrap_err();
+        assert!(err.contains("Privat"), "{err}");
+    }
+
+    #[test]
+    fn local_only_can_be_switched_for_a_whole_folder() {
+        let c = conn();
+        let folder = create_page(&c, None, "Ordner", "folder").unwrap();
+        let a = create_page_with(&c, Some(folder.id), "A", "page", true).unwrap();
+        let b = create_page(&c, Some(folder.id), "B", "page").unwrap();
+
+        // Ordner lokal: alles darin ist lokal, A behält zusätzlich sein eigenes Merkmal
+        assert_eq!(set_local_only(&c, folder.id, true, false).unwrap(), 1);
+        assert!(get_page(&c, b.id).unwrap().local_effective);
+        // Zurücknehmen nur für den Ordner: A bleibt lokal, B wird wieder synchronisiert
+        assert_eq!(set_local_only(&c, folder.id, false, false).unwrap(), 1);
+        assert!(get_page(&c, a.id).unwrap().local_effective);
+        assert!(!get_page(&c, b.id).unwrap().local_effective);
+        // Mit Inhalt: auch A wird wieder synchronisiert
+        set_local_only(&c, folder.id, true, false).unwrap();
+        assert_eq!(set_local_only(&c, folder.id, false, true).unwrap(), 2);
+        assert!(!get_page(&c, a.id).unwrap().local_effective);
+        assert!(set_local_only(&c, 999, true, false).is_err());
+    }
+
+    #[test]
+    fn leaving_a_local_folder_keeps_the_page_local() {
+        let c = conn();
+        let folder = create_page_with(&c, None, "Privat", "folder", true).unwrap();
+        let moved = create_page(&c, Some(folder.id), "Zieht um", "page").unwrap();
+        let dragged = create_page(&c, Some(folder.id), "Gezogen", "page").unwrap();
+        let open_folder = create_page(&c, None, "Offen", "folder").unwrap();
+        let outside = create_page(&c, None, "Draußen", "page").unwrap();
+
+        move_page(&c, moved.id, Some(open_folder.id)).unwrap();
+        place_page(&c, dragged.id, None, 0).unwrap();
+        assert!(get_page(&c, moved.id).unwrap().local_only, "bleibt lokal, statt unbemerkt hochgeladen zu werden");
+        assert!(get_page(&c, dragged.id).unwrap().local_only);
+
+        // Hinein in den lokalen Ordner: wird lokal, ohne eigenes Merkmal
+        move_page(&c, outside.id, Some(folder.id)).unwrap();
+        let outside = get_page(&c, outside.id).unwrap();
+        assert!(outside.local_effective && !outside.local_only);
+        // und wieder heraus: jetzt gesetzt
+        move_page(&c, outside.id, None).unwrap();
+        assert!(get_page(&c, outside.id).unwrap().local_only);
     }
 }

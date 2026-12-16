@@ -4,6 +4,7 @@ import { Button } from "../components/ui/Button";
 import { ContextMenu, type ContextMenuItem } from "../components/ui/ContextMenu";
 import { DiagramModal } from "../components/diagrams/DiagramModal";
 import { DiagramWorkspace } from "../components/diagrams/DiagramWorkspace";
+import { LocalOnlyBadge } from "../components/sync/LocalOnly";
 import { duplicateDiagram } from "../lib/api/diagrams";
 import { counts, nodeLabel, type Diagram } from "../lib/diagrams";
 import { formatNoteTime } from "../lib/notes";
@@ -71,7 +72,10 @@ export function DiagramsView() {
           {list.map((d) => (
             <li key={d.id}>
               <button type="button" className={`dgv-item${d.id === active?.id ? " active" : ""}`} onClick={() => setActiveId(d.id)} onContextMenu={(e) => openMenu(e, d)}>
-                <span className="dgv-item-title">{d.title}</span>
+                <span className="dgv-item-title">
+                  {d.title}
+                  {d.localOnly && <LocalOnlyBadge />}
+                </span>
                 <span className="dgv-item-meta">
                   <span>{counts(d)}</span>
                   <span>{formatNoteTime(d.updatedAt)}</span>

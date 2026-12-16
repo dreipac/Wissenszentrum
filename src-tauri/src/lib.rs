@@ -14,6 +14,7 @@ mod files;
 mod finnhub;
 mod heic;
 mod journal;
+mod localonly;
 mod mcp;
 mod notes;
 mod office;
@@ -177,6 +178,10 @@ struct SyncStatus {
     notice: Option<SyncNotice>,
     suggested_dir: Option<String>,
     default_device_name: String,
+    /// Seiten und Ordner, die auf diesem Rechner bleiben (nicht synchronisiert)
+    local_pages: usize,
+    /// Diagramme, die auf diesem Rechner bleiben
+    local_diagrams: usize,
 }
 
 fn load_sync(config_file: &Path) -> Option<SyncConfig> {
@@ -214,7 +219,13 @@ fn make_status(info: &AppInfo, conn: &Connection, acted: Option<Acted>, error: O
         notice,
         suggested_dir: sync::suggested_dir().map(|p| p.to_string_lossy().into_owned()),
         default_device_name: sync::default_device_name(),
+        local_pages: 0,
+        local_diagrams: 0,
     };
+    if let Ok(scope) = localonly::scope(conn) {
+        status.local_pages = scope.pages.len();
+        status.local_diagrams = scope.diagrams.len();
+    }
     let Some(cfg) = load_sync(&info.config_file) else { return status };
     status.enabled = true;
     status.sync_dir = Some(cfg.sync_dir.clone());
@@ -415,7 +426,7 @@ fn restore_backup(db: State<Db>, info: State<AppInfo>, path: String) -> Result<(
     std::fs::copy(&source, &tmp).map_err(|e| format!("Die Datei konnte nicht gelesen werden: {e}"))?;
     let result = {
         let mut guard = lock(&db)?;
-        sync::load_snapshot(&mut guard, &info.backup_dir, &tmp, "Die Datei", "sicherung-vor-wiederherstellen-")
+        sync::load_snapshot(&mut guard, &info.backup_dir, &tmp, "Die Datei", "sicherung-vor-wiederherstellen-", false)
     };
     let _ = std::fs::remove_file(&tmp);
     result
@@ -707,9 +718,17 @@ fn flush_attachments(app: &AppHandle, settle: bool) {
 }
 
 #[tauri::command]
-fn create_doc_page(db: State<Db>, parent_id: Option<i64>, title: String, kind: String) -> Result<DocPage, String> {
+fn create_doc_page(db: State<Db>, parent_id: Option<i64>, title: String, kind: String, local_only: Option<bool>) -> Result<DocPage, String> {
     let conn = lock(&db)?;
-    docs::create_page(&conn, parent_id, &title, &kind)
+    docs::create_page_with(&conn, parent_id, &title, &kind, local_only.unwrap_or(false))
+}
+
+/// Stellt ein, ob eine Seite oder ein Ordner (samt Inhalt) auf diesem Rechner bleibt und nicht synchronisiert wird.
+/// Liefert die Zahl der Einträge, bei denen sich das Merkmal geändert hat.
+#[tauri::command]
+fn set_doc_local_only(db: State<Db>, id: i64, local_only: bool, with_children: bool) -> Result<usize, String> {
+    let conn = lock(&db)?;
+    docs::set_local_only(&conn, id, local_only, with_children)
 }
 
 /// Legt Ordner und Seiten samt Inhalt in einem Zug an (ganz oder gar nicht). Kommt aus bestätigten Vorschlägen des Assistenten.
@@ -871,9 +890,15 @@ fn list_diagrams(db: State<Db>) -> Result<Vec<Diagram>, String> {
 }
 
 #[tauri::command]
-fn create_diagram(db: State<Db>, title: String) -> Result<i64, String> {
+fn create_diagram(db: State<Db>, title: String, local_only: Option<bool>) -> Result<i64, String> {
     let conn = lock(&db)?;
-    diagrams::create_diagram(&conn, &title)
+    diagrams::create_diagram_with(&conn, &title, local_only.unwrap_or(false))
+}
+
+#[tauri::command]
+fn set_diagram_local_only(db: State<Db>, id: i64, local_only: bool) -> Result<(), String> {
+    let conn = lock(&db)?;
+    diagrams::set_local_only(&conn, id, local_only)
 }
 
 #[tauri::command]
@@ -1267,6 +1292,7 @@ pub fn run() {
             apply_doc_edit,
             update_doc_page,
             set_doc_favorite,
+            set_doc_local_only,
             set_doc_layout,
             move_doc_page,
             shift_doc_page,
@@ -1275,6 +1301,7 @@ pub fn run() {
             list_diagrams,
             create_diagram,
             rename_diagram,
+            set_diagram_local_only,
             delete_diagram,
             duplicate_diagram,
             save_diagram,

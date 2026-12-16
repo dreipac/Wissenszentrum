@@ -129,6 +129,8 @@ pub struct Diagram {
     pub updated_at: String,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    /// Nicht synchronisieren: bleibt auf diesem Rechner
+    pub local_only: bool,
 }
 
 fn db_err(e: rusqlite::Error) -> String {
@@ -279,23 +281,41 @@ fn parse_doc(raw: &str) -> Doc {
 
 /// Alle Diagramme samt Inhalt, zuletzt bearbeitete zuerst.
 pub fn list_diagrams(conn: &Connection) -> Result<Vec<Diagram>, String> {
-    let mut stmt = conn.prepare("SELECT id, title, updated_at, doc FROM strategies ORDER BY updated_at DESC, id DESC").map_err(db_err)?;
+    let mut stmt = conn.prepare("SELECT id, title, updated_at, doc, local_only FROM strategies ORDER BY updated_at DESC, id DESC").map_err(db_err)?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)? != 0)))
         .map_err(db_err)?;
     let mut out = Vec::new();
     for row in rows {
-        let (id, title, updated_at, raw) = row.map_err(db_err)?;
+        let (id, title, updated_at, raw, local_only) = row.map_err(db_err)?;
         let doc = parse_doc(&raw);
-        out.push(Diagram { id, title, updated_at, nodes: doc.nodes, edges: doc.edges });
+        out.push(Diagram { id, title, updated_at, nodes: doc.nodes, edges: doc.edges, local_only });
     }
     Ok(out)
 }
 
 pub fn create_diagram(conn: &Connection, title: &str) -> Result<i64, String> {
+    create_diagram_with(conn, title, false)
+}
+
+/// Wie `create_diagram`; `local_only` legt das Diagramm so an, dass es nicht synchronisiert wird.
+pub fn create_diagram_with(conn: &Connection, title: &str, local_only: bool) -> Result<i64, String> {
     let title = clean_title(title)?;
-    conn.execute("INSERT INTO strategies (title, doc) VALUES (?1, '{\"nodes\":[],\"edges\":[]}')", params![title]).map_err(db_err)?;
+    conn.execute(
+        "INSERT INTO strategies (title, doc, local_only) VALUES (?1, '{\"nodes\":[],\"edges\":[]}', ?2)",
+        params![title, local_only as i64],
+    )
+    .map_err(db_err)?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Stellt ein, ob das Diagramm auf diesem Rechner bleibt. Ändert nicht den Zeitpunkt der letzten Bearbeitung.
+pub fn set_local_only(conn: &Connection, id: i64, local_only: bool) -> Result<(), String> {
+    let changed = conn.execute("UPDATE strategies SET local_only = ?1 WHERE id = ?2", params![local_only as i64, id]).map_err(db_err)?;
+    if changed == 0 {
+        return Err("Diagramm nicht gefunden.".into());
+    }
+    Ok(())
 }
 
 pub fn rename_diagram(conn: &Connection, id: i64, title: &str) -> Result<(), String> {
@@ -320,12 +340,12 @@ pub fn delete_diagram(conn: &Connection, id: i64) -> Result<(), String> {
 
 /// Legt eine Kopie mit dem Zusatz „(Kopie)“ an; Verknüpfungen im Logbuch gehören dem Original und bleiben dort.
 pub fn duplicate_diagram(conn: &Connection, id: i64) -> Result<i64, String> {
-    let (title, doc): (String, String) = conn
-        .query_row("SELECT title, doc FROM strategies WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+    let (title, doc, local_only): (String, String, i64) = conn
+        .query_row("SELECT title, doc, local_only FROM strategies WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(|_| "Diagramm nicht gefunden.".to_string())?;
     let mut copy: String = title.chars().take(MAX_TITLE - 9).collect();
     copy.push_str(" (Kopie)");
-    conn.execute("INSERT INTO strategies (title, doc) VALUES (?1, ?2)", params![copy, doc]).map_err(db_err)?;
+    conn.execute("INSERT INTO strategies (title, doc, local_only) VALUES (?1, ?2, ?3)", params![copy, doc, local_only]).map_err(db_err)?;
     Ok(conn.last_insert_rowid())
 }
 
@@ -523,5 +543,25 @@ mod tests {
         for bad in ["", "example.com", "C:\\Windows\\notepad.exe", "\\\\server\\freigabe", "file:///etc/passwd", "ms-settings:", "https://a b", "https://a\nb", "http://"] {
             assert!(check_url(bad).is_err(), "{bad:?} muss abgelehnt werden");
         }
+    }
+
+    #[test]
+    fn diagrams_can_stay_on_this_computer() {
+        let c = conn();
+        let open = create_diagram(&c, "Offen").unwrap();
+        let local = create_diagram_with(&c, "Privat", true).unwrap();
+        let flags = |c: &Connection| list_diagrams(c).unwrap().into_iter().map(|d| (d.title, d.local_only)).collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(flags(&c)["Offen"], false);
+        assert_eq!(flags(&c)["Privat"], true);
+
+        let copy = duplicate_diagram(&c, local).unwrap();
+        assert!(list_diagrams(&c).unwrap().iter().find(|d| d.id == copy).unwrap().local_only, "eine Kopie bleibt auch lokal");
+
+        let before = list_diagrams(&c).unwrap().into_iter().find(|d| d.id == open).unwrap().updated_at;
+        set_local_only(&c, open, true).unwrap();
+        let after = list_diagrams(&c).unwrap().into_iter().find(|d| d.id == open).unwrap();
+        assert!(after.local_only);
+        assert_eq!(after.updated_at, before, "das Umschalten zählt nicht als Bearbeitung");
+        assert!(set_local_only(&c, 999, true).is_err());
     }
 }

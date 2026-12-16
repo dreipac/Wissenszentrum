@@ -63,6 +63,8 @@ export interface Diagram extends DiagramDoc {
   id: number;
   title: string;
   updatedAt: string;
+  /** Nicht synchronisieren: bleibt nur auf diesem Rechner */
+  localOnly: boolean;
 }
 
 export interface Point {

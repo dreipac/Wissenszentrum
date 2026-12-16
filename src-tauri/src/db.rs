@@ -305,6 +305,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
                 'arrow', 'end',
                 'color', ''))
             FROM strategy_edges e WHERE e.strategy_id = strategies.id), '[]')));",
+    // 25: Seiten, Ordner und Diagramme können auf diesem Rechner bleiben („nicht synchronisieren“). Das Merkmal gilt für
+    // den Eintrag selbst; bei Ordnern gilt es zusätzlich für alles darin (das wird beim Lesen abgeleitet, nicht gespeichert).
+    "ALTER TABLE doc_pages ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE strategies ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Öffnet die Verbindung vor, setzt Pragmas und führt offene Migrationen aus.
@@ -535,5 +539,23 @@ mod tests {
         // Die alten Tabellen bleiben als Sicherung bestehen
         let old: i64 = c.query_row("SELECT COUNT(*) FROM strategy_nodes", [], |r| r.get(0)).unwrap();
         assert_eq!(old, 2);
+    }
+
+    #[test]
+    fn migration_25_adds_local_only_with_everything_synced_by_default() {
+        let c = Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..24] {
+            c.execute_batch(sql).unwrap();
+        }
+        c.pragma_update(None, "user_version", 24i64).unwrap();
+        c.execute("INSERT INTO doc_pages (title) VALUES ('Alt')", []).unwrap();
+        c.execute("INSERT INTO strategies (title) VALUES ('Alt')", []).unwrap();
+
+        migrate(&c).unwrap();
+
+        let page: i64 = c.query_row("SELECT local_only FROM doc_pages", [], |r| r.get(0)).unwrap();
+        let diagram: i64 = c.query_row("SELECT local_only FROM strategies", [], |r| r.get(0)).unwrap();
+        assert_eq!((page, diagram), (0, 0), "bisherige Einträge werden weiter abgeglichen");
     }
 }

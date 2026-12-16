@@ -13,8 +13,13 @@ async function changed<T>(result: Promise<T>): Promise<T> {
   return value;
 }
 
-export const createDiagram = (title: string): Promise<number> =>
-  changed(inTauri ? invoke("create_diagram", { title }) : diagramsStore.create(title));
+/** `localOnly`: nicht synchronisieren (bleibt nur auf diesem Rechner). */
+export const createDiagram = (title: string, localOnly = false): Promise<number> =>
+  changed(inTauri ? invoke("create_diagram", { title, localOnly }) : diagramsStore.create(title, localOnly));
+
+/** Zählt nicht als Bearbeitung des Diagramms. */
+export const setDiagramLocalOnly = (id: number, localOnly: boolean): Promise<void> =>
+  changed(inTauri ? invoke("set_diagram_local_only", { id, localOnly }) : diagramsStore.setLocalOnly(id, localOnly));
 
 export const renameDiagram = (id: number, title: string): Promise<void> =>
   changed(inTauri ? invoke("rename_diagram", { id, title }) : diagramsStore.rename(id, title));

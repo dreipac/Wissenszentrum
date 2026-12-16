@@ -13,6 +13,26 @@ const find = (id: number) => {
   return page;
 };
 
+/** Der nächste Ordner ab `start` aufwärts (einschließlich), der nicht synchronisiert wird. */
+const localAncestor = (start: number | null): number | null => {
+  let current = start;
+  while (current !== null) {
+    const p = find(current);
+    if (p.localOnly) return p.id;
+    current = p.parentId;
+  }
+  return null;
+};
+
+/** Wie im Backend: ein Eintrag unter einem lokalen Ordner ist selbst lokal. */
+const view = (p: DocPage): DocPage => {
+  const from = p.localOnly ? null : localAncestor(p.parentId);
+  return { ...p, localEffective: p.localOnly || from !== null, localFrom: from };
+};
+
+/** Anzahl lokaler Seiten und Ordner (für die Abgleich-Anzeige der Vorschau). */
+export const previewLocalPages = () => pages.filter((p) => view(p).localEffective).length;
+
 const cleanTitle = (title: string) => {
   const t = title.trim();
   if (t.length > 200) throw "Der Titel darf höchstens 200 Zeichen lang sein.";
@@ -51,12 +71,12 @@ export const docsStore = {
     const lines = stashed.get(id) ?? [];
     const blocks: DocBlock[] = lines.flatMap((l) => (l.kind === "same" ? (l.old?.block ? [l.old.block] : []) : l.kind === "removed" ? [] : l.new));
     Object.assign(page, { title: newTitle ?? page.title, content: blocksToHtml(blocks), plain: blocksToPlain(blocks), updatedAt: utcNow() });
-    return { ...page };
+    return view(page);
   },
   async list(): Promise<DocPage[]> {
-    return pages.map((p) => ({ ...p }));
+    return pages.map(view);
   },
-  async create(parentId: number | null, title: string, kind: DocKind): Promise<DocPage> {
+  async create(parentId: number | null, title: string, kind: DocKind, localOnly = false): Promise<DocPage> {
     if (kind !== "page" && kind !== "folder") throw "Unbekannte Art des Eintrags.";
     const clean = cleanTitle(title);
     if (parentId !== null && depthOf(parentId) >= MAX_DEPTH) throw `Seiten können höchstens ${MAX_DEPTH} Ebenen tief verschachtelt werden.`;
@@ -74,9 +94,12 @@ export const docsStore = {
       layout: "normal",
       createdAt: now,
       updatedAt: now,
+      localOnly,
+      localEffective: localOnly,
+      localFrom: null,
     };
     pages.push(page);
-    return { ...page };
+    return view(page);
   },
   /** Wie im Backend: ein Baum aus Ordnern und Seiten samt Inhalt. */
   async createTree(parentId: number | null, nodes: DocNodeSpec[]): Promise<number[]> {
@@ -95,10 +118,36 @@ export const docsStore = {
   async update(id: number, input: DocInput): Promise<DocPage> {
     const page = find(id);
     Object.assign(page, { title: cleanTitle(input.title), content: input.content, plain: input.plain, updatedAt: utcNow() });
-    return { ...page };
+    return view(page);
   },
   async setFavorite(id: number, favorite: boolean) {
     find(id).favorite = favorite;
+  },
+  /** Wie im Backend: Ordner nehmen alles darin mit; unter einem lokalen Ordner lässt es sich nicht zurücknehmen. */
+  async setLocalOnly(id: number, localOnly: boolean, withChildren: boolean): Promise<number> {
+    const page = find(id);
+    if (!localOnly) {
+      const from = localAncestor(page.parentId);
+      if (from !== null) {
+        const name = find(from).title.trim();
+        throw `${name ? `„${name}“` : "Ein Ordner darüber"} wird nicht synchronisiert, deshalb bleibt auch dieser Eintrag auf diesem Rechner. Ändere es dort oder verschiebe den Eintrag.`;
+      }
+    }
+    let changed = 0;
+    if (page.localOnly !== localOnly) {
+      page.localOnly = localOnly;
+      changed++;
+    }
+    if (!localOnly && withChildren) {
+      for (const childId of descendantIds(pages, id)) {
+        const child = find(childId);
+        if (child.localOnly) {
+          child.localOnly = false;
+          changed++;
+        }
+      }
+    }
+    return changed;
   },
   async setLayout(id: number, layout: DocLayout) {
     if (layout !== "normal" && layout !== "wide") throw "Unbekannte Breite. Erlaubt: normal oder wide.";
@@ -112,9 +161,11 @@ export const docsStore = {
       if (depthOf(parentId) + subtreeHeight(nodeOf(id)) > MAX_DEPTH) throw `Seiten können höchstens ${MAX_DEPTH} Ebenen tief verschachtelt werden.`;
     }
     const old = page.parentId;
+    const wasLocal = view(page).localEffective;
     page.parentId = parentId;
     page.position = siblings(parentId).length;
     renumber(old);
+    if (wasLocal && !view(page).localEffective) page.localOnly = true;
   },
   async place(id: number, parentId: number | null, index: number) {
     const page = find(id);
@@ -123,11 +174,15 @@ export const docsStore = {
       if (depthOf(parentId) + subtreeHeight(nodeOf(id)) > MAX_DEPTH) throw `Seiten können höchstens ${MAX_DEPTH} Ebenen tief verschachtelt werden.`;
     }
     const old = page.parentId;
+    const wasLocal = view(page).localEffective;
     const list = siblings(parentId).filter((p) => p.id !== id);
     list.splice(Math.min(Math.max(index, 0), list.length), 0, page);
     page.parentId = parentId;
     list.forEach((p, i) => (p.position = i));
-    if (old !== parentId) renumber(old);
+    if (old !== parentId) {
+      renumber(old);
+      if (wasLocal && !view(page).localEffective) page.localOnly = true;
+    }
   },
   async shift(id: number, delta: number) {
     const page = find(id);

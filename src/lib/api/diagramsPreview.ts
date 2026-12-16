@@ -37,14 +37,20 @@ function check(doc: DiagramDoc) {
   }
 }
 
+/** Anzahl lokaler Diagramme (für die Abgleich-Anzeige der Vorschau). */
+export const previewLocalDiagrams = () => diagrams.filter((d) => d.localOnly).length;
+
 export const diagramsStore = {
   async list(): Promise<Diagram[]> {
     return [...diagrams].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id).map((d) => ({ ...d, ...copyDoc(d) }));
   },
-  async create(title: string) {
+  async create(title: string, localOnly = false) {
     const id = nextId++;
-    diagrams.push({ id, title: cleanTitle(title), updatedAt: utcNow(), nodes: [], edges: [] });
+    diagrams.push({ id, title: cleanTitle(title), updatedAt: utcNow(), nodes: [], edges: [], localOnly });
     return id;
+  },
+  async setLocalOnly(id: number, localOnly: boolean) {
+    find(id).localOnly = localOnly;
   },
   async rename(id: number, title: string) {
     const d = find(id);

@@ -19,6 +19,12 @@ export interface DocPage {
   /** UTC, `YYYY-MM-DD HH:MM:SS` */
   createdAt: string;
   updatedAt: string;
+  /** Nicht synchronisieren: vom Nutzer für diesen Eintrag selbst gesetzt (bei Ordnern gilt es für alles darin) */
+  localOnly: boolean;
+  /** Bleibt auf diesem Rechner: selbst gesetzt oder durch einen Ordner darüber */
+  localEffective: boolean;
+  /** Der Ordner darüber, der das vererbt (leer: selbst gesetzt oder gar nicht lokal) */
+  localFrom: number | null;
 }
 
 export interface DocInput {

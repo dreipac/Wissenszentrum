@@ -14,8 +14,16 @@ async function changed<T>(result: Promise<T>): Promise<T> {
   return value;
 }
 
-export const createDocPage = (parentId: number | null, title: string, kind: DocKind): Promise<DocPage> =>
-  changed(inTauri ? invoke("create_doc_page", { parentId, title, kind }) : docsStore.create(parentId, title, kind));
+/** `localOnly`: nicht synchronisieren (bleibt nur auf diesem Rechner). */
+export const createDocPage = (parentId: number | null, title: string, kind: DocKind, localOnly = false): Promise<DocPage> =>
+  changed(inTauri ? invoke("create_doc_page", { parentId, title, kind, localOnly }) : docsStore.create(parentId, title, kind, localOnly));
+
+/**
+ * Stellt ein, ob eine Seite oder ein Ordner (samt Inhalt) nicht synchronisiert wird. Beim Zurücknehmen heißt `withChildren`:
+ * auch bei allem darin. Liefert die Zahl der Einträge, bei denen sich das Merkmal geändert hat.
+ */
+export const setDocLocalOnly = (id: number, localOnly: boolean, withChildren = false): Promise<number> =>
+  changed(inTauri ? invoke("set_doc_local_only", { id, localOnly, withChildren }) : docsStore.setLocalOnly(id, localOnly, withChildren));
 
 /** Legt Ordner und Seiten samt Inhalt in einem Zug an (ganz oder gar nicht) und liefert die Nummern der obersten Einträge. */
 export const createDocTree = (parentId: number | null, nodes: DocNodeSpec[]): Promise<number[]> =>

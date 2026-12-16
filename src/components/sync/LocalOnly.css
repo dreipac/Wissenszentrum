@@ -1,0 +1,70 @@
+/* „Nicht synchronisieren“: Symbol an Einträgen, Schalter in Dialogen */
+
+.lo-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
+.lo-badge.inherited {
+  opacity: 0.6;
+}
+
+.lo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--surface-2, transparent);
+}
+
+.lo-field.locked {
+  opacity: 0.85;
+}
+
+.lo-field .checkbox-row {
+  font-weight: 600;
+}
+
+.lo-field .checkbox-row.disabled {
+  cursor: default;
+}
+
+.lo-field-hint {
+  margin: 0;
+  padding-left: 1.65rem;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-faint);
+}
+
+.lo-warn {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--text-muted, var(--text-faint));
+}
+
+.lo-warn strong {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.lo-dialog .field {
+  margin-top: 0.8rem;
+}
+
+.dgv-item-title .lo-badge,
+.dg-title-row .lo-badge,
+.doc-row .lo-badge,
+.tree-item .lo-badge {
+  margin-left: 0.4rem;
+}
+
+.dgv-item-title {
+  display: flex;
+  align-items: center;
+}

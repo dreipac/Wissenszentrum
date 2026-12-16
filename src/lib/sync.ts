@@ -31,6 +31,10 @@ export interface SyncStatus {
   notice: SyncNotice | null;
   suggestedDir: string | null;
   defaultDeviceName: string;
+  /** Seiten und Ordner, die nur auf diesem Rechner bleiben (nicht synchronisiert) */
+  localPages: number;
+  /** Diagramme, die nur auf diesem Rechner bleiben */
+  localDiagrams: number;
 }
 
 export const stateLabel: Record<SyncState, string> = {

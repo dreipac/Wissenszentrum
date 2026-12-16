@@ -18,11 +18,16 @@ interface SyncSectionProps {
 
 /** Einstellungen für den Abgleich zwischen Rechnern. */
 export function SyncSection({ onResolve, bare = false }: SyncSectionProps) {
-  const { status, busy, error, enable, now, disable } = useSync();
+  const { status, busy, error, enable, now, disable, refresh } = useSync();
   const [dir, setDir] = useState("");
   const [device, setDevice] = useState("");
   const [confirmOff, setConfirmOff] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  // Beim Öffnen frisch lesen, damit auch die Zahl der Einträge „nur hier“ stimmt
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   // Vorschläge übernehmen, sobald der Zustand da ist
   useEffect(() => {
@@ -102,7 +107,23 @@ export function SyncSection({ onResolve, bare = false }: SyncSectionProps) {
               <dt>Letzter Abgleich</dt>
               <dd>{status.lastSyncedAt ? formatNoteTime(status.lastSyncedAt) : "noch nie"}</dd>
             </div>
+            <div>
+              <dt>Nur hier</dt>
+              <dd>
+                {status.localPages + status.localDiagrams === 0
+                  ? "nichts: alles wird abgeglichen"
+                  : [
+                      status.localPages > 0 ? `${status.localPages} ${status.localPages === 1 ? "Seite oder Ordner" : "Seiten und Ordner"}` : "",
+                      status.localDiagrams > 0 ? `${status.localDiagrams} ${status.localDiagrams === 1 ? "Diagramm" : "Diagramme"}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+              </dd>
+            </div>
           </dl>
+          <p className="field-hint sync-note">
+            Seiten, Ordner und Diagramme lassen sich beim Anlegen oder später im Menü auf „Nicht synchronisieren“ stellen. Sie bleiben dann nur auf diesem Rechner und liegen nie im Abgleich-Ordner. Verweise darauf gehen auf anderen Rechnern ins Leere.
+          </p>
 
           <div className="sync-actions">
             {status.state === "conflict" && (

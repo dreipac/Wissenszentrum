@@ -5,6 +5,7 @@ import { SecondaryButton } from "../ui/SecondaryButton";
 import { updateDocPage } from "../../lib/api/docs";
 import { isFolder, pageTitle, type DocKind, type DocPage } from "../../lib/docs";
 import { formatNoteTime } from "../../lib/notes";
+import { LocalOnlyBadge } from "../sync/LocalOnly";
 
 interface FolderViewProps {
   folder: DocPage;
@@ -82,6 +83,7 @@ export function FolderView({ folder, items, pages, onOpen, onNew }: FolderViewPr
                     <button type="button" className="doc-row" onClick={() => onOpen(item.id)}>
                       {folder ? <FolderClosed size={16} /> : <FileText size={16} />}
                       <span className="doc-row-title">{pageTitle(item)}</span>
+                      {item.localEffective && <LocalOnlyBadge inherited={!item.localOnly} />}
                       <span className="doc-row-meta">
                         {folder ? countLabel(children) : children > 0 ? `${children} ${children === 1 ? "Unterseite" : "Unterseiten"}` : `Bearbeitet ${formatNoteTime(item.updatedAt)}`}
                       </span>

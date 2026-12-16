@@ -1,4 +1,6 @@
 import type { SyncState, SyncStatus } from "../sync";
+import { previewLocalDiagrams } from "./diagramsPreview";
+import { previewLocalPages } from "./docsPreview";
 
 // Browser-Preview ohne Tauri: nur zum Ansehen der Oberfläche. Der Zustand liegt im localStorage und lässt sich dort
 // für Tests von Hand setzen, z. B. state: "conflict" oder "pull".
@@ -47,6 +49,8 @@ const toStatus = (s: Saved, acted: SyncStatus["acted"] = null): SyncStatus => ({
   notice: null,
   suggestedDir: "C:\\Users\\Preview\\OneDrive\\Wissenszentrum-Abgleich",
   defaultDeviceName: "PC-ZUHAUSE",
+  localPages: previewLocalPages(),
+  localDiagrams: previewLocalDiagrams(),
 });
 
 export const syncPreview = {
