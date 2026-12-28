@@ -4,7 +4,7 @@
 //! Änderungen kommen als neuer Eintrag ans Ende von `MIGRATIONS` – bestehende
 //! Einträge nie ändern.
 
-use rusqlite::Connection;
+use rusqlite::{params, Connection, OptionalExtension};
 use std::sync::Mutex;
 
 pub struct Db(pub Mutex<Connection>);
@@ -309,7 +309,39 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     // den Eintrag selbst; bei Ordnern gilt es zusätzlich für alles darin (das wird beim Lesen abgeleitet, nicht gespeichert).
     "ALTER TABLE doc_pages ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE strategies ADD COLUMN local_only INTEGER NOT NULL DEFAULT 0;",
+    // 26: Das Trading entfällt. Positionen, Guthaben, Edelmetalle, Kurse und das Logbuch werden gelöscht. Die Tabelle
+    // `strategies` bleibt: In ihr liegen die Diagramme. Der Finnhub-Key war nur für die Kurse da.
+    "DROP TABLE IF EXISTS trade_journal;
+    DROP TABLE IF EXISTS trade_executions;
+    DROP TABLE IF EXISTS trades;
+    DROP TABLE IF EXISTS cash_movements;
+    DROP TABLE IF EXISTS metals;
+    DROP TABLE IF EXISTS quotes;
+    DROP TABLE IF EXISTS portfolio_snapshots;
+    DROP TABLE IF EXISTS portfolio_samples;
+    DELETE FROM settings WHERE key = 'finnhub_api_key';",
+    // 27: Warteschlange für den Abgleich mit Supabase: Zuordnung der Zeilen zu Kennungen auf dem Server und eine Liste der
+    // Zeilen, die noch zu senden sind. Trigger auf den abgeglichenen Tabellen halten jede Änderung fest (siehe `track.rs`).
+    // Bestehende Zeilen werden miterfasst. Die Datei ist aus `track.rs` erzeugt.
+    include_str!("../sql/027_sync_tracking.sql"),
 ];
+
+/// Liest eine Einstellung (Tabelle `settings`).
+pub fn get_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
+/// Schreibt eine Einstellung; ein vorhandener Wert wird ersetzt.
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
 /// Öffnet die Verbindung vor, setzt Pragmas und führt offene Migrationen aus.
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
@@ -458,14 +490,27 @@ mod tests {
     }
 
     #[test]
-    fn migration_8_adds_trading_tables() {
-        let c = conn();
-        for table in ["settings", "cash_movements", "trades", "trade_executions", "metals", "quotes", "portfolio_snapshots"] {
-            let n: i64 = c
-                .query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |r| r.get(0))
-                .unwrap();
-            assert_eq!(n, 1, "Tabelle {table} fehlt");
+    fn migration_26_removes_trading_but_keeps_diagrams_and_settings() {
+        let c = Connection::open_in_memory().unwrap();
+        c.pragma_update(None, "foreign_keys", true).unwrap();
+        for sql in &MIGRATIONS[..25] {
+            c.execute_batch(sql).unwrap();
         }
+        c.pragma_update(None, "user_version", 25i64).unwrap();
+        c.execute("INSERT INTO strategies (title) VALUES ('Mein Diagramm')", []).unwrap();
+        c.execute("INSERT INTO trades (symbol, name, asset_class, status) VALUES ('BLK', 'BlackRock', 'aktie', 'open')", []).unwrap();
+        set_setting(&c, "finnhub_api_key", "geheim").unwrap();
+        set_setting(&c, "profile_first_name", "Armin").unwrap();
+
+        migrate(&c).unwrap();
+
+        for table in ["cash_movements", "trades", "trade_executions", "metals", "quotes", "portfolio_snapshots", "portfolio_samples", "trade_journal"] {
+            let n: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "Tabelle {table} sollte weg sein");
+        }
+        assert_eq!(crate::diagrams::list_diagrams(&c).unwrap().len(), 1, "Diagramme bleiben");
+        assert_eq!(get_setting(&c, "finnhub_api_key").unwrap(), None, "der Kurs-Key ist weg");
+        assert_eq!(get_setting(&c, "profile_first_name").unwrap().as_deref(), Some("Armin"), "andere Einstellungen bleiben");
     }
 
     #[test]

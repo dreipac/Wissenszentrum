@@ -293,3 +293,22 @@
 .sync-btn.problem .sync-dot {
   background-color: var(--negative);
 }
+
+/* Meldungen zum Abgleich über den Server: unter denen des alten Abgleichs */
+.cloud-banners {
+  top: calc(var(--titlebar-height) + 3.6rem);
+  /* unter den Einstellungen (z-index 50), damit sie dort nicht über der Überschrift liegen */
+  z-index: 40;
+}
+
+.cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.sync-section .field-hint {
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+}

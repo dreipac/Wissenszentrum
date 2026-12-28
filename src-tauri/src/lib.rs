@@ -5,15 +5,16 @@ mod assistant;
 mod chatfiles;
 mod chats;
 mod claude_code;
+mod backup;
+mod cloud;
+mod cloudcmd;
 mod db;
 mod docbuild;
 mod dochtml;
 mod docs;
 mod events;
 mod files;
-mod finnhub;
 mod heic;
-mod journal;
 mod localonly;
 mod mcp;
 mod notes;
@@ -22,9 +23,11 @@ mod profile;
 mod plans;
 mod projects;
 mod diagrams;
-mod sync;
 mod tasks;
-mod trading;
+mod track;
+mod syncer;
+mod tokens;
+mod wire;
 
 use db::Db;
 use events::{Event, EventInput};
@@ -32,11 +35,9 @@ use docs::{DocInput, DocPage};
 use notes::{Note, NoteInput};
 use profile::{LocationInfo, Profile};
 use diagrams::{Diagram, Doc as DiagramDoc};
-use trading::{MetalInput, NewExecution, NewTrade, Trade, TradeMeta, TradingState};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use sync::{Acted, Plan, SyncConfig};
 use std::sync::{Mutex, MutexGuard};
 use tasks::{Bucket, BucketInput, Task, TaskInput};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -57,8 +58,6 @@ struct AppInfo {
     problem: Mutex<Option<String>>,
     /// Sicherungen vor dem Überschreiben durch den Abgleich
     backup_dir: PathBuf,
-    /// Hinweis auf einen beim Start geladenen Stand, wird einmal angezeigt
-    sync_notice: Mutex<Option<SyncNotice>>,
 }
 
 #[derive(Serialize)]
@@ -139,201 +138,6 @@ fn complete_onboarding(db: State<Db>, info: State<AppInfo>, first_name: String, 
     app_state_of(&db, &info)
 }
 
-// --- Abgleich zwischen Rechnern ---------------------------------------------
-
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-struct SyncNotice {
-    kind: String,
-    device_name: String,
-    saved_at: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RemoteInfo {
-    device_name: String,
-    saved_at: String,
-    /// Der Stand im Ordner stammt von diesem Rechner
-    this_device: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SyncStatus {
-    enabled: bool,
-    /// off, uptodate, push, pull, conflict, waiting oder error
-    state: String,
-    sync_dir: Option<String>,
-    device_name: Option<String>,
-    remote: Option<RemoteInfo>,
-    /// Dieser Rechner hat Änderungen, die noch nicht im Ordner liegen
-    local_changes: bool,
-    /// Dieser Rechner war noch nie mit dem Ordner abgeglichen
-    first_time: bool,
-    last_synced_at: Option<String>,
-    message: Option<String>,
-    /// Was gerade passiert ist: pushed, pulled oder adopted
-    acted: Option<String>,
-    notice: Option<SyncNotice>,
-    suggested_dir: Option<String>,
-    default_device_name: String,
-    /// Seiten und Ordner, die auf diesem Rechner bleiben (nicht synchronisiert)
-    local_pages: usize,
-    /// Diagramme, die auf diesem Rechner bleiben
-    local_diagrams: usize,
-}
-
-fn load_sync(config_file: &Path) -> Option<SyncConfig> {
-    profile::load_config(config_file).sync
-}
-
-fn store_sync(config_file: &Path, sync: Option<SyncConfig>) -> Result<(), String> {
-    let mut config = profile::load_config(config_file);
-    config.sync = sync;
-    profile::save_config(config_file, &config)
-}
-
-fn acted_name(acted: Option<Acted>) -> Option<String> {
-    acted.map(|a| match a {
-        Acted::Pushed => "pushed",
-        Acted::Pulled => "pulled",
-        Acted::Adopted => "adopted",
-    }.to_string())
-}
-
-/// Stellt den Abgleich-Zustand für die Anzeige zusammen, ohne etwas zu verändern.
-fn make_status(info: &AppInfo, conn: &Connection, acted: Option<Acted>, error: Option<String>) -> SyncStatus {
-    let notice = info.sync_notice.lock().ok().and_then(|mut n| n.take());
-    let mut status = SyncStatus {
-        enabled: false,
-        state: "off".into(),
-        sync_dir: None,
-        device_name: None,
-        remote: None,
-        local_changes: false,
-        first_time: false,
-        last_synced_at: None,
-        message: None,
-        acted: acted_name(acted),
-        notice,
-        suggested_dir: sync::suggested_dir().map(|p| p.to_string_lossy().into_owned()),
-        default_device_name: sync::default_device_name(),
-        local_pages: 0,
-        local_diagrams: 0,
-    };
-    if let Ok(scope) = localonly::scope(conn) {
-        status.local_pages = scope.pages.len();
-        status.local_diagrams = scope.diagrams.len();
-    }
-    let Some(cfg) = load_sync(&info.config_file) else { return status };
-    status.enabled = true;
-    status.sync_dir = Some(cfg.sync_dir.clone());
-    status.device_name = Some(cfg.device_name.clone());
-    status.last_synced_at = cfg.last_synced_at.clone();
-    if let Some(message) = error {
-        status.state = "error".into();
-        status.message = Some(message);
-        return status;
-    }
-    match sync::evaluate(conn, &cfg) {
-        Ok(eval) => {
-            status.state = match eval.plan {
-                Plan::UpToDate | Plan::Adopt => "uptodate",
-                Plan::Push => "push",
-                Plan::Pull => "pull",
-                Plan::Conflict => "conflict",
-                Plan::Waiting => "waiting",
-            }
-            .into();
-            status.local_changes = eval.local_changed;
-            status.first_time = eval.first_time;
-            status.remote = eval.remote.map(|m| RemoteInfo { this_device: m.device_id == cfg.device_id, device_name: m.device_name, saved_at: m.saved_at });
-        }
-        Err(e) => {
-            status.state = "error".into();
-            status.message = Some(e);
-        }
-    }
-    status
-}
-
-/// Führt die passende Aktion aus (laden nur, wenn `allow_pull`) und speichert den neuen Abgleich-Stand.
-fn run_tick(db: &State<Db>, info: &State<AppInfo>, allow_pull: bool) -> Result<SyncStatus, String> {
-    let mut guard = lock(db)?;
-    let Some(mut cfg) = load_sync(&info.config_file) else { return Ok(make_status(info, &guard, None, None)) };
-    let result = sync::tick(&mut guard, &mut cfg, &info.backup_dir, allow_pull);
-    match result {
-        Ok((_, acted)) => {
-            store_sync(&info.config_file, Some(cfg))?;
-            Ok(make_status(info, &guard, acted, None))
-        }
-        Err(e) => Ok(make_status(info, &guard, None, Some(e))),
-    }
-}
-
-#[tauri::command]
-fn sync_status(db: State<Db>, info: State<AppInfo>) -> Result<SyncStatus, String> {
-    let guard = lock(&db)?;
-    Ok(make_status(&info, &guard, None, None))
-}
-
-/// Schaltet den Abgleich mit dem Ordner ein und gleicht, wenn das ohne Rückfrage geht, gleich ab.
-#[tauri::command]
-fn sync_enable(db: State<Db>, info: State<AppInfo>, dir: String, device_name: String) -> Result<SyncStatus, String> {
-    let dir = profile::prepare_location(&dir)?;
-    let name = device_name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = if name.is_empty() { sync::default_device_name() } else { name };
-    if name.chars().count() > 60 {
-        return Err("Der Gerätename darf höchstens 60 Zeichen lang sein.".into());
-    }
-    let cfg = SyncConfig {
-        sync_dir: dir.to_string_lossy().into_owned(),
-        device_id: sync::new_id(),
-        device_name: name,
-        base_revision: None,
-        synced_fingerprint: None,
-        last_synced_at: None,
-    };
-    store_sync(&info.config_file, Some(cfg))?;
-    run_tick(&db, &info, false)
-}
-
-/// "Jetzt abgleichen": hochladen oder, wenn lokal nichts geändert wurde, den neuen Stand laden.
-#[tauri::command]
-fn sync_now(db: State<Db>, info: State<AppInfo>) -> Result<SyncStatus, String> {
-    run_tick(&db, &info, true)
-}
-
-/// Regelmäßig im Hintergrund: lädt nur hoch, lädt nie von selbst, damit nichts unter der Arbeit wegbricht.
-#[tauri::command]
-fn sync_tick(db: State<Db>, info: State<AppInfo>) -> Result<SyncStatus, String> {
-    run_tick(&db, &info, false)
-}
-
-/// Konflikt auflösen: "local" überschreibt den Ordner, "remote" überschreibt diesen Rechner.
-#[tauri::command]
-fn sync_resolve(db: State<Db>, info: State<AppInfo>, choice: String) -> Result<SyncStatus, String> {
-    let keep_local = match choice.as_str() {
-        "local" => true,
-        "remote" => false,
-        _ => return Err("Unbekannte Auswahl.".into()),
-    };
-    let mut guard = lock(&db)?;
-    let mut cfg = load_sync(&info.config_file).ok_or("Der Abgleich ist nicht eingeschaltet.")?;
-    let acted = sync::resolve(&mut guard, &mut cfg, &info.backup_dir, keep_local)?;
-    store_sync(&info.config_file, Some(cfg))?;
-    Ok(make_status(&info, &guard, Some(acted), None))
-}
-
-/// Beendet den Abgleich auf diesem Rechner. Dateien im Ordner und lokale Daten bleiben unberührt.
-#[tauri::command]
-fn sync_disable(db: State<Db>, info: State<AppInfo>) -> Result<SyncStatus, String> {
-    store_sync(&info.config_file, None)?;
-    let guard = lock(&db)?;
-    Ok(make_status(&info, &guard, None, None))
-}
-
 // --- Protokoll ----------------------------------------------------------------
 
 /// Öffnet den Ordner mit den Protokolldateien im Explorer.
@@ -408,7 +212,7 @@ fn export_backup(db: State<Db>, info: State<AppInfo>, path: String) -> Result<()
     let target = PathBuf::from(path.trim());
     check_not_live(&info, &target)?;
     let conn = lock(&db)?;
-    sync::export_snapshot(&conn, &target)
+    backup::export_snapshot(&conn, &target)
 }
 
 /// Ersetzt die Daten durch eine Sicherungsdatei. Der bisherige Stand wird vorher im Datenordner der App gesichert.
@@ -426,20 +230,10 @@ fn restore_backup(db: State<Db>, info: State<AppInfo>, path: String) -> Result<(
     std::fs::copy(&source, &tmp).map_err(|e| format!("Die Datei konnte nicht gelesen werden: {e}"))?;
     let result = {
         let mut guard = lock(&db)?;
-        sync::load_snapshot(&mut guard, &info.backup_dir, &tmp, "Die Datei", "sicherung-vor-wiederherstellen-", false)
+        backup::restore_file(&mut guard, &info.backup_dir, &tmp, "Die Datei", "sicherung-vor-wiederherstellen-")
     };
     let _ = std::fs::remove_file(&tmp);
     result
-}
-
-/// Beim Schließen: ausstehende Änderungen noch in den Ordner schreiben.
-fn push_on_exit(app: &AppHandle) {
-    let (Some(db), Some(info)) = (app.try_state::<Db>(), app.try_state::<AppInfo>()) else { return };
-    let Some(mut cfg) = load_sync(&info.config_file) else { return };
-    let Ok(mut conn) = db.0.lock() else { return };
-    if sync::tick(&mut conn, &mut cfg, &info.backup_dir, false).is_ok() {
-        let _ = store_sync(&info.config_file, Some(cfg));
-    }
 }
 
 // --- Kalender ---------------------------------------------------------------
@@ -504,31 +298,6 @@ fn delete_bucket(db: State<Db>, id: i64) -> Result<(), String> {
 fn list_tasks(db: State<Db>) -> Result<Vec<Task>, String> {
     let conn = lock(&db)?;
     tasks::list_tasks(&conn)
-}
-
-/// Logbuch zu Positionen.
-#[tauri::command]
-fn list_journal(db: State<Db>) -> Result<Vec<journal::JournalEntry>, String> {
-    let conn = lock(&db)?;
-    journal::list(&conn)
-}
-
-#[tauri::command]
-fn add_journal(db: State<Db>, input: journal::JournalInput) -> Result<journal::JournalEntry, String> {
-    let conn = lock(&db)?;
-    journal::add(&conn, &input)
-}
-
-#[tauri::command]
-fn update_journal(db: State<Db>, id: i64, input: journal::JournalEdit) -> Result<journal::JournalEntry, String> {
-    let conn = lock(&db)?;
-    journal::update(&conn, id, &input)
-}
-
-#[tauri::command]
-fn delete_journal(db: State<Db>, id: i64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    journal::delete(&conn, id)
 }
 
 #[tauri::command]
@@ -926,189 +695,6 @@ fn save_diagram(db: State<Db>, id: i64, doc: DiagramDoc) -> Result<String, Strin
     diagrams::save_diagram(&conn, id, doc)
 }
 
-// --- Trading ----------------------------------------------------------------
-
-#[tauri::command]
-fn trading_state(db: State<Db>) -> Result<TradingState, String> {
-    let conn = lock(&db)?;
-    trading::state(&conn)
-}
-
-#[tauri::command]
-fn create_trade(db: State<Db>, input: NewTrade) -> Result<Trade, String> {
-    let conn = lock(&db)?;
-    trading::create_trade(&conn, &input)
-}
-
-#[tauri::command]
-fn execute_order(db: State<Db>, id: i64, input: NewExecution) -> Result<Trade, String> {
-    let conn = lock(&db)?;
-    trading::execute_order(&conn, id, &input)
-}
-
-#[tauri::command]
-fn add_execution(db: State<Db>, id: i64, input: NewExecution) -> Result<Trade, String> {
-    let conn = lock(&db)?;
-    trading::add_execution(&conn, id, &input)
-}
-
-#[tauri::command]
-fn update_trade(db: State<Db>, id: i64, input: TradeMeta) -> Result<Trade, String> {
-    let conn = lock(&db)?;
-    trading::update_trade(&conn, id, &input)
-}
-
-#[tauri::command]
-fn delete_trade(db: State<Db>, id: i64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::delete_trade(&conn, id)
-}
-
-#[tauri::command]
-fn add_cash_movement(db: State<Db>, kind: String, amount: f64, note: String, occurred_at: String) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::add_cash_movement(&conn, &kind, amount, &note, &occurred_at)
-}
-
-#[tauri::command]
-fn delete_cash_movement(db: State<Db>, id: i64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::delete_cash_movement(&conn, id)
-}
-
-#[tauri::command]
-fn create_metal(db: State<Db>, input: MetalInput) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::create_metal(&conn, &input)
-}
-
-#[tauri::command]
-fn update_metal(db: State<Db>, id: i64, input: MetalInput) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::update_metal(&conn, id, &input)
-}
-
-#[tauri::command]
-fn delete_metal(db: State<Db>, id: i64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::delete_metal(&conn, id)
-}
-
-#[tauri::command]
-fn set_quote(db: State<Db>, symbol: String, price: f64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::set_quote(&conn, &symbol, price)
-}
-
-#[tauri::command]
-fn save_snapshot(db: State<Db>, day: String, value_chf: f64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::save_snapshot(&conn, &day, value_chf)
-}
-
-#[tauri::command]
-fn save_sample(db: State<Db>, value_chf: f64) -> Result<(), String> {
-    let conn = lock(&db)?;
-    trading::save_sample(&conn, value_chf)
-}
-
-#[tauri::command]
-fn get_api_key(db: State<Db>) -> Result<String, String> {
-    let conn = lock(&db)?;
-    Ok(trading::get_setting(&conn, "finnhub_api_key")?.unwrap_or_default())
-}
-
-/// Speichert den Finnhub-Key, nachdem er mit einer Testabfrage geprüft wurde (leer = Key entfernen).
-#[tauri::command]
-async fn save_api_key(db: State<'_, Db>, api_key: String) -> Result<(), String> {
-    let key = api_key.trim().to_string();
-    if !key.is_empty() {
-        finnhub::test_key(&key).await?;
-    }
-    let conn = lock(&db)?;
-    trading::set_setting(&conn, "finnhub_api_key", &key)
-}
-
-/// Holt aktuelle Kurse aller offenen Positionen und Orders und speichert sie.
-#[tauri::command]
-async fn refresh_quotes(db: State<'_, Db>) -> Result<finnhub::RefreshResult, String> {
-    // Datenbank nicht über await-Punkte hinweg sperren
-    let (key, symbols) = {
-        let conn = lock(&db)?;
-        (trading::get_setting(&conn, "finnhub_api_key")?, trading::tracked_symbols(&conn)?)
-    };
-    let key = key
-        .filter(|k| !k.trim().is_empty())
-        .ok_or("Kein Finnhub-API-Key hinterlegt. Trage ihn unter Einstellungen ein.")?;
-
-    // Alle Symbole gleichzeitig abfragen, damit viele Positionen den Takt der Live-Kurse nicht bremsen
-    let client = finnhub::client()?;
-    let results = futures_util::future::join_all(symbols.into_iter().map(|symbol| {
-        let client = client.clone();
-        let key = key.clone();
-        async move {
-            let result = finnhub::quote(&client, &symbol, &key).await;
-            (symbol, result)
-        }
-    }))
-    .await;
-    let mut fetched = Vec::new();
-    let mut failed = Vec::new();
-    let mut first_error: Option<String> = None;
-    for (symbol, result) in results {
-        match result {
-            Ok(price) => fetched.push((symbol, price)),
-            Err(e) => {
-                first_error.get_or_insert(e);
-                failed.push(symbol);
-            }
-        }
-    }
-    // Schlägt alles mit demselben Grund fehl (ungültiger Key, Limit erreicht, kein Netz), nennt die Meldung ihn
-    if fetched.is_empty() && !failed.is_empty() {
-        if let Some(e) = first_error.filter(|e| !e.starts_with("Kein Kurs für")) {
-            return Err(e);
-        }
-    }
-
-    let conn = lock(&db)?;
-    for (symbol, price) in &fetched {
-        trading::set_quote(&conn, symbol, *price)?;
-    }
-    Ok(finnhub::RefreshResult { updated: fetched.len(), failed })
-}
-
-#[tauri::command]
-async fn search_symbols(db: State<'_, Db>, query: String) -> Result<Vec<finnhub::SymbolMatch>, String> {
-    let key = {
-        let conn = lock(&db)?;
-        trading::get_setting(&conn, "finnhub_api_key")?
-    };
-    match key.filter(|k| !k.trim().is_empty()) {
-        Some(key) => finnhub::search(&query, &key).await,
-        None => Ok(vec![]),
-    }
-}
-
-/// Kursverlauf eines Symbols für die Detailansicht (ohne API-Key).
-#[tauri::command]
-async fn asset_chart(symbol: String, range: String) -> Result<finnhub::AssetChart, String> {
-    finnhub::chart(&symbol, &range).await
-}
-
-/// Firmendaten eines Symbols; ohne Key oder ohne Treffer leer.
-#[tauri::command]
-async fn asset_profile(db: State<'_, Db>, symbol: String) -> Result<finnhub::AssetProfile, String> {
-    let key = {
-        let conn = lock(&db)?;
-        trading::get_setting(&conn, "finnhub_api_key")?
-    };
-    match key.filter(|k| !k.trim().is_empty()) {
-        Some(key) => finnhub::profile(&symbol, &key).await,
-        None => Ok(finnhub::AssetProfile::default()),
-    }
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_hook();
@@ -1128,19 +714,19 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_window_event(|window, event| {
-            // Mit eingeschaltetem Abgleich erst die letzten Änderungen in den Ordner schreiben, dann schließen
+            // Mit Abgleich über den Server erst die letzten Änderungen senden (kurz), dann schließen
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle().clone();
                 // Was in Word gerade gespeichert wurde, soll nicht verloren gehen
                 flush_attachments(&app, false);
-                let Some(info) = app.try_state::<AppInfo>() else { return };
-                if load_sync(&info.config_file).is_none() {
+                let cloud_work = cloudcmd::has_work_on_exit(&app);
+                if !cloud_work {
                     return;
                 }
                 api.prevent_close();
                 let window = window.clone();
                 std::thread::spawn(move || {
-                    push_on_exit(&app);
+                    cloudcmd::sync_on_exit(&app);
                     let _ = window.destroy();
                 });
             }
@@ -1176,19 +762,7 @@ pub fn run() {
             if let Some(message) = &problem {
                 log::error!("Start ohne Datenbank: {message}");
             }
-            // Beim Start: unterwegs hochgeladene Änderungen anderer Rechner laden, solange hier nichts geändert wurde
             let backup_dir = data_dir.join("sicherungen");
-            let mut notice = None;
-            if let Some((conn, _)) = opened.as_mut() {
-                if let Some(mut cfg) = load_sync(&config_file) {
-                    if let Ok((eval, acted)) = sync::tick(conn, &mut cfg, &backup_dir, true) {
-                        let _ = store_sync(&config_file, Some(cfg));
-                        if let (Some(Acted::Pulled), Some(remote)) = (acted, eval.remote) {
-                            notice = Some(SyncNotice { kind: "pulled".into(), device_name: remote.device_name, saved_at: remote.saved_at });
-                        }
-                    }
-                }
-            }
             let (conn, db_file) = match opened {
                 Some((conn, file)) => (conn, Some(file)),
                 None => {
@@ -1208,6 +782,7 @@ pub fn run() {
             });
             app.manage(chats::ChatDb(Mutex::new(chat_conn)));
             app.manage(files::Watches::default());
+            app.manage(cloudcmd::CloudState::new(data_dir.join("cloud-session.json")));
             // Speichert man einen geöffneten Anhang im Programm, landet der neue Stand nach kurzer Zeit im Anhang
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -1220,18 +795,17 @@ pub fn run() {
                 db_file: Mutex::new(db_file),
                 problem: Mutex::new(problem),
                 backup_dir,
-                sync_notice: Mutex::new(notice),
             });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            cloudcmd::cloud_status,
+            cloudcmd::cloud_login,
+            cloudcmd::cloud_logout,
+            cloudcmd::cloud_inspect,
+            cloudcmd::cloud_connect,
+            cloudcmd::cloud_sync,
             app_state,
-            sync_status,
-            sync_enable,
-            sync_now,
-            sync_tick,
-            sync_resolve,
-            sync_disable,
             export_backup,
             restore_backup,
             open_log_folder,
@@ -1305,30 +879,6 @@ pub fn run() {
             delete_diagram,
             duplicate_diagram,
             save_diagram,
-            trading_state,
-            create_trade,
-            execute_order,
-            add_execution,
-            update_trade,
-            delete_trade,
-            add_cash_movement,
-            delete_cash_movement,
-            create_metal,
-            update_metal,
-            delete_metal,
-            set_quote,
-            save_snapshot,
-            save_sample,
-            get_api_key,
-            save_api_key,
-            refresh_quotes,
-            asset_chart,
-            list_journal,
-            add_journal,
-            update_journal,
-            delete_journal,
-            asset_profile,
-            search_symbols,
             assistant::assistant_status,
             assistant::set_assistant_model,
             assistant::set_assistant_cli_path,

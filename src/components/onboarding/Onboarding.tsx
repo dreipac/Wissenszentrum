@@ -184,7 +184,7 @@ export function Onboarding({ state, onDone }: OnboardingProps) {
               <span>Willkommen im</span>
               Wissenszentrum
             </h1>
-            <p className="ob-hero-lead">Dein zentraler Ort für Wissen, Aufgaben, Termine, Notizen, Trading und mehr.</p>
+            <p className="ob-hero-lead">Dein zentraler Ort für Wissen, Aufgaben, Termine, Notizen, Diagramme und mehr.</p>
 
             {state.problem && !problemClosed && (
               <div className="ob-notice warn ob-hero-notice" role="alert">
@@ -316,7 +316,7 @@ export function Onboarding({ state, onDone }: OnboardingProps) {
                 ) : (
                   <div className="ob-notice info">
                     <Info size={15} />
-                    <span>Es wird eine neue, leere Datenbank angelegt. Liegt der Ordner in einem Backup- oder Cloud-Ordner (z. B. OneDrive), ist sie automatisch gesichert.</span>
+                    <span>Es wird eine neue, leere Datenbank angelegt. Für denselben Stand auf mehreren Rechnern melde dich danach unter Einstellungen → Cloud an.</span>
                   </div>
                 )}
 

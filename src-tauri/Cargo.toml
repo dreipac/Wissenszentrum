@@ -17,7 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.12", features = ["json", "blocking"] }
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -30,7 +30,9 @@ tauri-plugin-log = "2"
 log = "0.4"
 base64 = "0.22"
 zip = { version = "9.4.2", default-features = false, features = ["deflate"] }
-tokio = { version = "1", features = ["time", "process", "io-util", "rt"] }
+tokio = { version = "1", features = ["time", "process", "io-util", "rt", "sync"] }
+sha2 = "0.10"
+uuid = { version = "1", default-features = false, features = ["v5"] }
 heifer = { version = "0.5.1", default-features = false }
 jpeg-encoder = "0.7.1"
 # Excel- und PowerPoint-Dateien als Text für den Assistenten (Datumszellen brauchen "dates")
@@ -47,3 +49,11 @@ strip = true
 
 [dev-dependencies]
 heifer = "0.5.1"
+
+# Erneuerungs-Token der Anmeldung in der Schlüsselverwaltung des Systems (Windows: Anmeldeinformationsverwaltung, macOS: Schlüsselbund).
+# Anderswo (Linux) liegt es als Datei mit nur für den Nutzer lesbaren Rechten im Datenordner der App.
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }

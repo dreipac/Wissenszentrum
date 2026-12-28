@@ -25,7 +25,25 @@ Auf GitHub unter *Settings → Secrets and variables → Actions* zwei Secrets a
 
 > **Den privaten Schlüssel sichern** (Passwortmanager, zweiter Datenträger). Geht er verloren, kann keine installierte App mehr aktualisiert werden: alle Nutzer müssten einmal von Hand neu installieren. Wird er öffentlich, muss er ersetzt werden (neues Paar erzeugen, `pubkey` ändern, neue Version von Hand verteilen).
 
-### 2. Windows-Code-Signing (empfohlen, optional)
+### 2. Secrets für den Zugang zu Supabase (Pflicht für den Abgleich)
+
+Die Adresse und der publishable key des Supabase-Projekts stehen nicht im Quelltext. Der Release-Workflow reicht sie beim Bauen an die App weiter (`src-tauri/build.rs` bettet sie ein).
+
+| Secret | Wert |
+|---|---|
+| `SUPABASE_URL` | Project URL, `https://<projekt-ref>.supabase.co` |
+| `SUPABASE_PUBLISHABLE_KEY` | publishable key (früher „anon key“), *Supabase → Project Settings → API* |
+
+Anlegen per CLI (der Wert kommt über die Standardeingabe, nicht über die Befehlszeile):
+
+```bash
+printf %s "https://<projekt-ref>.supabase.co" | gh secret set SUPABASE_URL
+printf %s "sb_publishable_…" | gh secret set SUPABASE_PUBLISHABLE_KEY
+```
+
+Beide Werte sind öffentlich gedacht (Schutz bieten Anmeldung und Zugriffsregeln des Projekts), gehören aber nicht in den Code. Ein Build ohne sie läuft, hat aber keinen Abgleich. **Nie** als Secret oder in die App: der `secret`-/`service_role`-Schlüssel und das Datenbank-Passwort. Für lokale Builds: `.env.example` nach `.env.local` kopieren (steht in `.gitignore`).
+
+### 3. Windows-Code-Signing (empfohlen, optional)
 
 Ohne Zertifikat zeigt Windows SmartScreen beim Installieren „Unbekannter Herausgeber“. Der Release läuft trotzdem durch, der Installer ist dann nur nicht signiert. Das Zertifikat selbst kostet Geld und muss von dir beschafft werden (Standard-/EV-Code-Signing-Zertifikat einer Zertifizierungsstelle; Azure Trusted Signing braucht eine andere Einrichtung als hier beschrieben).
 

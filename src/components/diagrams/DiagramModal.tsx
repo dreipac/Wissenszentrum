@@ -116,7 +116,7 @@ export function DiagramModal({ diagram, onCreated, onDeleted, onClose }: Diagram
           message={
             diagram.nodes.length === 0
               ? `„${diagram.title}“ ist leer und wird entfernt.`
-              : `„${diagram.title}“ wird samt ${diagram.nodes.length} Elementen und ${diagram.edges.length} ${diagram.edges.length === 1 ? "Verbindung" : "Verbindungen"} dauerhaft gelöscht. Regeln im Logbuch bleiben als Einträge bestehen, verlieren aber die Zuordnung. Positionen und Orders im Trading bleiben unberührt.`
+              : `„${diagram.title}“ wird samt ${diagram.nodes.length} Elementen und ${diagram.edges.length} ${diagram.edges.length === 1 ? "Verbindung" : "Verbindungen"} dauerhaft gelöscht.`
           }
           busy={busy}
           onConfirm={() =>

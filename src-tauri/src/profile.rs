@@ -4,7 +4,7 @@
 //! kleinen `config.json` im App-Datenordner (ältere Konfigurationen nannten nur den Ordner). Der Name liegt in der Datenbank selbst (Tabelle `settings`), damit er
 //! beim Verschieben oder Sichern der Datenbank mitwandert.
 
-use crate::{db, trading};
+use crate::db;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -29,9 +29,6 @@ pub struct Config {
     /// Älteres Format: Ordner, in dem `wissenszentrum.db` liegt
     #[serde(default)]
     pub db_dir: Option<String>,
-    /// Abgleich mit einem anderen Rechner. Gehört zu genau dieser Datenbank und diesem Rechner.
-    #[serde(default)]
-    pub sync: Option<crate::sync::SyncConfig>,
 }
 
 impl Config {
@@ -79,8 +76,8 @@ pub fn clean_name(value: &str, label: &str) -> Result<String, String> {
 }
 
 pub fn read_profile(conn: &Connection) -> Result<Option<Profile>, String> {
-    let first = trading::get_setting(conn, KEY_FIRST)?;
-    let last = trading::get_setting(conn, KEY_LAST)?;
+    let first = db::get_setting(conn, KEY_FIRST)?;
+    let last = db::get_setting(conn, KEY_LAST)?;
     Ok(match (first, last) {
         (Some(first_name), Some(last_name)) if !first_name.is_empty() => Some(Profile { first_name, last_name }),
         _ => None,
@@ -95,8 +92,8 @@ pub fn update_profile(conn: &Connection, first_name: &str, last_name: &str) -> R
 }
 
 fn write_profile(conn: &Connection, profile: &Profile) -> Result<(), String> {
-    trading::set_setting(conn, KEY_FIRST, &profile.first_name)?;
-    trading::set_setting(conn, KEY_LAST, &profile.last_name)
+    db::set_setting(conn, KEY_FIRST, &profile.first_name)?;
+    db::set_setting(conn, KEY_LAST, &profile.last_name)
 }
 
 // --- Konfiguration ------------------------------------------------------------
@@ -119,12 +116,9 @@ pub fn read_config(config_file: &Path) -> Option<PathBuf> {
     load_config(config_file).db_file()
 }
 
-/// Merkt sich die Datenbankdatei. Wechselt sie, gilt der bisherige Abgleich nicht mehr und wird verworfen.
+/// Merkt sich die Datenbankdatei.
 pub fn write_config(config_file: &Path, db_path: &Path) -> Result<(), String> {
     let mut config = load_config(config_file);
-    if config.db_file().as_deref() != Some(db_path) {
-        config.sync = None;
-    }
     config.db_path = Some(db_path.to_string_lossy().into_owned());
     config.db_dir = None;
     save_config(config_file, &config)
