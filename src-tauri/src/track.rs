@@ -271,7 +271,8 @@ mod tests {
         if std::env::var("UPDATE_SYNC_SQL").is_ok() {
             std::fs::write(path, &want).unwrap();
         }
-        let have = std::fs::read_to_string(path).unwrap_or_default();
+        // Unter Windows macht Git beim Auschecken CRLF daraus; für SQL ist das gleichwertig
+        let have = std::fs::read_to_string(path).unwrap_or_default().replace("\r\n", "\n");
         assert_eq!(have, want, "sql/027_sync_tracking.sql ist veraltet: mit UPDATE_SYNC_SQL=1 neu erzeugen");
     }
 
