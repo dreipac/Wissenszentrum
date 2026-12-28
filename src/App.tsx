@@ -7,16 +7,15 @@ import { TasksView } from "./views/TasksView";
 import { CalendarView } from "./views/CalendarView";
 import { NotesView } from "./views/NotesView";
 import { DocsView } from "./views/DocsView";
-import { TradingView } from "./views/TradingView";
 import { DiagramsView } from "./views/DiagramsView";
 import { Onboarding } from "./components/onboarding/Onboarding";
 import { DialogsProvider } from "./lib/dialogs";
 import { getAppState } from "./lib/api/app";
 import { ProfileProvider, type AppState } from "./lib/profile";
-import { SyncProvider } from "./lib/useSync";
+import { CloudProvider } from "./lib/useCloud";
 import { UpdaterProvider } from "./lib/useUpdater";
 import { EditorThemeProvider } from "./lib/editorTheme";
-import { SyncBanner } from "./components/sync/SyncBanner";
+import { CloudBanner } from "./components/sync/CloudBanner";
 import { UpdateBanner } from "./components/update/UpdateBanner";
 import { CommandPalette } from "./components/search/CommandPalette";
 import { AssistantPanel } from "./components/assistant/AssistantPanel";
@@ -33,7 +32,6 @@ const views: Record<ViewId, ComponentType> = {
   notes: NotesView,
   docs: DocsView,
   assistant: AssistantPage,
-  trading: TradingView,
   diagrams: DiagramsView,
 };
 
@@ -136,7 +134,7 @@ function Main() {
               onExpand={() => go("assistant")}
               onCollapse={leaveAssistantPage}
             />
-            <SyncBanner />
+            <CloudBanner />
             <UpdateBanner />
           </div>
         </div>
@@ -159,13 +157,13 @@ function App() {
   if (state?.onboarded && state.profile) {
     return (
       <ProfileProvider profile={state.profile} dbPath={state.dbPath} onChange={(profile) => setState((prev) => (prev ? { ...prev, profile } : prev))}>
-        <SyncProvider>
+        <CloudProvider>
           <UpdaterProvider>
             <EditorThemeProvider>
               <Main />
             </EditorThemeProvider>
           </UpdaterProvider>
-        </SyncProvider>
+        </CloudProvider>
       </ProfileProvider>
     );
   }

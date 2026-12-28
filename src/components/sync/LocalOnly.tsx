@@ -110,12 +110,12 @@ export function LocalOnlyDialog({ page, pages, onClose }: LocalOnlyDialogProps) 
       <div className="lo-dialog">
         {turnOff ? (
           <p className="lo-warn">
-            „{name}“ {folder && inside.length > 0 ? `samt Inhalt (${inside.length - insideLocal} ${inside.length - insideLocal === 1 ? "Eintrag" : "Einträge"}) ` : ""}wird beim nächsten Abgleich in den Abgleich-Ordner geschrieben und erscheint auf deinen anderen Rechnern.
+            „{name}“ {folder && inside.length > 0 ? `samt Inhalt (${inside.length - insideLocal} ${inside.length - insideLocal === 1 ? "Eintrag" : "Einträge"}) ` : ""}wird beim nächsten Abgleich zum Server gesendet und erscheint auf deinen anderen Rechnern.
           </p>
         ) : (
           <>
             <p className="lo-warn">
-              „{name}“ {folder && inside.length > 0 ? `und alles darin (${inside.length} ${inside.length === 1 ? "Eintrag" : "Einträge"}) bleiben` : "bleibt"} nur auf diesem Rechner und {folder && inside.length > 0 ? "werden" : "wird"} nicht in den Abgleich-Ordner geschrieben. Neues in diesem {noun === "Ordner" ? "Ordner" : "Eintrag"} bleibt ebenfalls lokal.
+              „{name}“ {folder && inside.length > 0 ? `und alles darin (${inside.length} ${inside.length === 1 ? "Eintrag" : "Einträge"}) bleiben` : "bleibt"} nur auf diesem Rechner und {folder && inside.length > 0 ? "werden" : "wird"} nicht zum Server gesendet. Neues in diesem {noun === "Ordner" ? "Ordner" : "Eintrag"} bleibt ebenfalls lokal.
             </p>
             <p className="lo-warn">
               <strong>Achtung:</strong> Wurde {folder ? "der Ordner" : "die Seite"} schon abgeglichen, verschwindet {folder ? "er" : "sie"} auf deinen anderen Rechnern beim nächsten Abgleich. Sichere {folder ? "den Inhalt" : "die Seite"} dort vorher, wenn du {folder ? "ihn" : "sie"} noch brauchst. Verweise darauf aus anderen Seiten und Diagrammen zeigen dort ins Leere.

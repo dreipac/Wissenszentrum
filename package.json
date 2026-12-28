@@ -11,7 +11,9 @@
     "tauri": "tauri",
     "release": "node scripts/release.mjs",
     "version:check": "node scripts/version.mjs",
-    "version:set": "node scripts/version.mjs set"
+    "version:set": "node scripts/version.mjs set",
+    "test:db": "node supabase/tests/run.mjs",
+    "test:contract": "node supabase/tests/contract.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -34,11 +36,13 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@tauri-apps/cli": "^2",
     "@types/node": "^22",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
+    "supabase": "^3.8.0",
     "typescript": "~6.0.3",
     "vite": "^8.0.16"
   }

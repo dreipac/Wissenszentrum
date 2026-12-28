@@ -31,7 +31,6 @@ import {
 import { Button } from "../ui/Button";
 import { SecondaryButton } from "../ui/SecondaryButton";
 import { ContextMenu, type ContextMenuItem } from "../ui/ContextMenu";
-import { StrategyRules } from "../trading/Rules";
 import { saveBytes, safeFileName } from "../../lib/api/exportFile";
 import { renderSvg, svgToPng } from "../../lib/diagramExport";
 import { counts, SHAPES, SHAPE_LABEL, type Diagram, type DiagramLink, type DNode, type Shape } from "../../lib/diagrams";
@@ -257,8 +256,6 @@ export function DiagramWorkspace({ diagram, onEditDiagram }: WorkspaceProps) {
         {showInspector && (
           <Inspector editor={editor} commands={commands} selection={selection} links={links} onEditLink={setLinkFor} onOpenLink={(n) => void openLink(n)} onClose={() => setInspectorClosed(true)} />
         )}
-
-        <StrategyRules strategyId={diagram.id} />
 
         {(editor.save === "error" || notice) && (
           <div className="dg-banner error" role="alert">

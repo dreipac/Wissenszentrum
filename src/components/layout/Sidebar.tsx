@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   Network,
   NotebookText,
-  TrendingUp,
   Plus,
   Settings,
   HelpCircle,
@@ -18,8 +17,8 @@ import { SecondaryButton } from "../ui/SecondaryButton";
 import { useDialogs } from "../../lib/dialogs";
 import { useProfile } from "../../lib/profile";
 import { bucketAccent } from "../../lib/tasks";
-import { stateLabel, stateTone } from "../../lib/sync";
-import { useSync } from "../../lib/useSync";
+import { cloudLabel, cloudTone } from "../../lib/cloud";
+import { useCloud } from "../../lib/useCloud";
 import "../sync/Sync.css";
 import type { ViewId } from "../../lib/navigation";
 import { createAndOpenNote } from "../../lib/notesActions";
@@ -38,10 +37,6 @@ const navItems: { id: ViewId; label: string; icon: LucideIcon }[] = [
   { id: "assistant", label: "Assistent", icon: Sparkles },
 ];
 
-const tradingItems: { id: ViewId; label: string; icon: LucideIcon }[] = [
-  { id: "trading", label: "Trading", icon: TrendingUp },
-];
-
 interface SidebarProps {
   active: ViewId;
   onNavigate: (view: ViewId) => void;
@@ -50,7 +45,7 @@ interface SidebarProps {
 
 export function Sidebar({ active, onNavigate, collapsed }: SidebarProps) {
   const profile = useProfile();
-  const sync = useSync();
+  const cloud = useCloud();
   const { tasks, buckets } = useTasks();
   const { openNewTask, openNewBucket, openSettings, openBucketMenu, openBoardMenu } = useDialogs();
   const openCount = tasks.filter((t) => !t.done).length;
@@ -83,25 +78,6 @@ export function Sidebar({ active, onNavigate, collapsed }: SidebarProps) {
             </button>
           ))}
         </nav>
-
-        <div className="sidebar-section">
-          <div className="sidebar-section-head">
-            <span>Trading</span>
-          </div>
-          <div className="sidebar-list">
-            {tradingItems.map(({ id, label, icon: Icon }) => (
-              <button
-                key={id}
-                type="button"
-                className={`sidebar-link${active === id ? " active" : ""}`}
-                onClick={() => onNavigate(id)}
-              >
-                <Icon size={17} strokeWidth={1.75} />
-                <span className="sidebar-link-label">{label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
 
         <div className="sidebar-section">
           <div className="sidebar-section-head">
@@ -145,10 +121,10 @@ export function Sidebar({ active, onNavigate, collapsed }: SidebarProps) {
           <div className="sidebar-footer-actions">
             <button
               type="button"
-              className={`icon-btn sync-btn ${stateTone(sync.status?.state ?? "off")}`}
-              aria-label="Abgleich zwischen Rechnern"
-              title={sync.status?.enabled ? `Abgleich: ${stateLabel[sync.status.state]}` : "Abgleich zwischen Rechnern einrichten"}
-              onClick={() => openSettings("sync")}
+              className={`icon-btn sync-btn ${cloudTone(cloud.status)}`}
+              aria-label="Cloud-Abgleich"
+              title={cloud.status && cloudTone(cloud.status) !== "none" ? `Cloud: ${cloudLabel(cloud.status)}` : "Cloud-Abgleich einrichten"}
+              onClick={() => openSettings("cloud")}
             >
               <RefreshCw size={16} />
               <span className="sync-dot" aria-hidden />

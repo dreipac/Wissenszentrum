@@ -1,6 +1,6 @@
 # Wissenszentrum
 
-Desktop-App für Windows: Dokumentation, Aufgaben, Kalender, Notizen, Trading und Strategien an einem Ort, dazu ein KI-Assistent, der Vorschläge macht und erst nach Bestätigung etwas ändert. Alle Daten liegen in einer lokalen SQLite-Datei; zwischen Rechnern lässt sich über einen gemeinsamen Ordner (z. B. OneDrive) abgleichen.
+Desktop-App für Windows: Dokumentation, Aufgaben, Kalender, Notizen und Diagramme an einem Ort, dazu ein KI-Assistent, der Vorschläge macht und erst nach Bestätigung etwas ändert. Alle Daten liegen in einer lokalen SQLite-Datei; zwischen Rechnern gleicht die App über einen Supabase-Server ab (Anmeldung unter Einstellungen → Cloud); sie arbeitet auch offline weiter und sendet die Änderungen später.
 
 **Stack:** Tauri 2 (Rust) · React 19 · TypeScript · Vite · TipTap · SQLite (`rusqlite`)
 
@@ -34,22 +34,24 @@ Wird dabei `createUpdaterArtifacts` ausgewertet, braucht der Build die Umgebungs
 
 | Pfad | Inhalt |
 |---|---|
-| `src/views/` | Hauptansichten (Dashboard, Aufgaben, Kalender, Notizen, Dokumentation, Trading, Strategien) |
+| `src/views/` | Hauptansichten (Dashboard, Aufgaben, Kalender, Notizen, Dokumentation, Diagramme) |
 | `src/components/` | Oberfläche je Bereich, dazu `ui/` mit den gemeinsamen Bausteinen |
 | `src/lib/api/` | Aufrufe ans Backend; mit `*Preview.ts` als Ersatz im Browser ohne Tauri |
 | `src/lib/use*.ts` | Hooks, die Daten pro Bereich laden und halten |
-| `src-tauri/src/` | Backend: je Bereich ein Modul (`tasks.rs`, `docs.rs`, `trading.rs`, …) |
+| `src-tauri/src/` | Backend: je Bereich ein Modul (`tasks.rs`, `docs.rs`, `diagrams.rs`, …) |
 | `src-tauri/src/db.rs` | Datenbankschema als Liste von Migrationen (nur anhängen, nie ändern) |
-| `src-tauri/src/sync.rs` | Abgleich zwischen Rechnern, auch Export und Wiederherstellung von Sicherungen |
+| `src-tauri/src/syncer.rs`, `cloud.rs`, `wire.rs`, `track.rs` | Abgleich mit dem Server: Änderungen merken, senden, holen |
+| `src-tauri/src/backup.rs` | Export und Wiederherstellung von Sicherungen |
+| `supabase/` | Server-Teil des Abgleichs (Migrationen, Tests, Anleitung) – Quelle des Schemas in Supabase |
 | `scripts/version.mjs` | Version in allen Dateien setzen und prüfen |
 
 ## Daten und Sicherheit
 
 - Die Datenbank liegt dort, wo man sie beim ersten Start gewählt hat. Sie ist nicht verschlüsselt.
-- Der Anthropic-API-Key des Assistenten liegt im Windows-Schlüsselspeicher, nicht in der Datenbank. Der Finnhub-Key steht in der Datenbank, wird aber nie abgeglichen oder in Sicherungen geschrieben.
+- Der Anthropic-API-Key des Assistenten liegt im Windows-Schlüsselspeicher, nicht in der Datenbank.
 - Sicherungen entstehen automatisch vor dem Laden eines fremden Standes, vor dem Wiederherstellen und vor dem Aktualisieren einer älteren Datenbank. Manuell: *Einstellungen → Daten*.
 - Die Datenbankdatei gehört nicht ins Repository (`*.db` steht in `.gitignore`).
-- Der Assistent schickt Auszüge der Daten an Anthropic, die Kursabfrage Symbole an Finnhub. Beides nur, wenn ein Key eingetragen ist. Dateien im Chat werden nur gelesen (und ihr Inhalt gesendet), wenn die Person sie an eine Nachricht hängt.
+- Der Assistent schickt Auszüge der Daten an Anthropic, nur wenn er benutzt wird. Dateien im Chat werden nur gelesen (und ihr Inhalt gesendet), wenn die Person sie an eine Nachricht hängt.
 - Die App läuft vollständig ohne Internet. Die Suche nach Updates ist standardmäßig an und lässt sich unter *Einstellungen → Info* auf „Aus“ stellen (die Frage kommt auch im Onboarding); sie überträgt keine Daten aus der Datenbank. Wer offline arbeitet, lädt den Installer von der Release-Seite auf einem anderen Rechner und startet ihn von Hand (die Daten bleiben erhalten).
 
 ## Releases

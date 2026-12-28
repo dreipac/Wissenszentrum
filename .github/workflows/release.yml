@@ -82,6 +82,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Zugang zu Supabase: wird beim Bauen eingebettet (siehe src-tauri/build.rs), steht nicht im Quelltext
+          WZ_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          WZ_SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Wissenszentrum ${{ github.ref_name }}

@@ -6,7 +6,7 @@ import { inTauri } from "./runtime";
 
 export const listDiagrams = (): Promise<Diagram[]> => (inTauri ? invoke("list_diagrams") : diagramsStore.list());
 
-/** Nach jeder Änderung werden alle Ansichten benachrichtigt, die Diagramme zeigen (Liste, Suche, Trading). */
+/** Nach jeder Änderung werden alle Ansichten benachrichtigt, die Diagramme zeigen (Liste, Suche). */
 async function changed<T>(result: Promise<T>): Promise<T> {
   const value = await result;
   notifyChange("diagrams");

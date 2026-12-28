@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { ExternalLink, Link as LinkIcon, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignStartHorizontal, AlignStartVertical, ArrowLeftRight, ArrowDownToLine, ArrowUpToLine, Copy, Link2, Trash2, X } from "lucide-react";
 import { SecondaryButton } from "../ui/SecondaryButton";
 import {
@@ -18,10 +18,6 @@ import {
   type Shape,
 } from "../../lib/diagrams";
 import { patchEdges, patchNodes } from "../../lib/diagramOps";
-import { loadTradingState } from "../../lib/api/trading";
-import { onChange } from "../../lib/changes";
-import { useNavigate } from "../../lib/navigation";
-import type { Trade } from "../../lib/trading";
 import { LINK_ICON, LINK_LABEL, type DiagramLinks } from "../../lib/diagramLinks";
 import { DIAGRAM_ICONS, iconById } from "./icons";
 import type { DiagramCommands } from "./useDiagramCommands";
@@ -36,20 +32,6 @@ interface InspectorProps {
   onEditLink: (nodeId: string) => void;
   onOpenLink: (node: DNode) => void;
   onClose: () => void;
-}
-
-/** Positionen und Orders aus dem Trading, damit Elemente mit Handelssymbol ihre Verknüpfung zeigen können. */
-function useTradeRefs(): Pick<Trade, "symbol" | "status">[] {
-  const [trades, setTrades] = useState<Pick<Trade, "symbol" | "status">[]>([]);
-  useEffect(() => {
-    const load = () =>
-      loadTradingState()
-        .then((s) => setTrades(s.trades.map((t) => ({ symbol: t.symbol, status: t.status }))))
-        .catch(() => setTrades([]));
-    void load();
-    return onChange("trading", load);
-  }, []);
-  return trades;
 }
 
 /** Kleine Zeichnung der Form für die Auswahl. */
@@ -117,20 +99,11 @@ interface NodePanelProps {
 }
 
 function NodePanel({ node, editor, commands, links, onEditLink, onOpenLink }: NodePanelProps) {
-  const trades = useTradeRefs();
-  const navigate = useNavigate();
   const [iconsOpen, setIconsOpen] = useState(false);
   const Icon = iconById(node.icon);
   const patch = (p: Partial<DNode>) => editor.commit(patchNodes(editor.docRef.current, [node.id], p));
   // Beim Tippen folgt das Dokument sofort, in den Verlauf kommt aber ein einziger Schritt je Feld
   const typing = (p: Partial<DNode>) => editor.live(patchNodes(editor.docRef.current, [node.id], p));
-
-  const related = node.symbol ? trades.filter((t) => t.symbol.toUpperCase() === node.symbol) : [];
-  const open = related.filter((t) => t.status === "open").length;
-  const orders = related.filter((t) => t.status === "order").length;
-  const closed = related.filter((t) => t.status === "closed").length;
-  const summary = [open > 0 && `${open} ${open === 1 ? "Position" : "Positionen"}`, orders > 0 && `${orders} ${orders === 1 ? "Order" : "Orders"}`, closed > 0 && `${closed} geschlossen`].filter(Boolean).join(" · ");
-  const symbols = useMemo(() => [...new Set(trades.map((t) => t.symbol.toUpperCase()))].sort(), [trades]);
 
   return (
     <>
@@ -222,40 +195,6 @@ function NodePanel({ node, editor, commands, links, onEditLink, onOpenLink }: No
         </div>
         {node.link && <span className="field-hint">Ein Klick auf das Symbol am Element öffnet das Ziel.</span>}
       </div>
-
-      {node.shape !== "frame" && (
-        <div className="field">
-          <label htmlFor="dg-symbol">Handelssymbol (optional)</label>
-          <input
-            id="dg-symbol"
-            className="field-control"
-            list="dg-symbol-list"
-            maxLength={30}
-            value={node.symbol}
-            placeholder="z. B. BLK"
-            onFocus={editor.begin}
-            onBlur={editor.end}
-            onChange={(e) => typing({ symbol: e.target.value })}
-          />
-          <datalist id="dg-symbol-list">
-            {symbols.map((s) => (
-              <option key={s} value={s} />
-            ))}
-          </datalist>
-          <span className="field-hint">Verknüpft das Element mit deinen Positionen und Orders im Trading.</span>
-          {node.symbol && (
-            <div className="dg-linked">
-              <span className="tr-badge">{node.symbol}</span>
-              <span className="muted">{summary || "Keine Positionen"}</span>
-              {related.length > 0 && (
-                <SecondaryButton className="sm" onClick={() => navigate("trading")}>
-                  Im Trading öffnen
-                </SecondaryButton>
-              )}
-            </div>
-          )}
-        </div>
-      )}
 
       <div className="dg-actions">
         {node.shape !== "frame" && (

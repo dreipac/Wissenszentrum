@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Check, Copy, Database, Download, Info, LineChart, Palette, RefreshCw, Sparkles, Upload, User, X, type LucideIcon } from "lucide-react";
+import { Check, Cloud, Copy, Database, Download, Info, Palette, RefreshCw, Sparkles, Upload, User, X, type LucideIcon } from "lucide-react";
 import { Button } from "../ui/Button";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { Logo } from "../ui/Logo";
@@ -9,16 +9,14 @@ import { exportBackup, pickBackupFile, restoreBackup } from "../../lib/api/app";
 import { appVersion, openDownloadPage, openLogFolder } from "../../lib/api/updater";
 import { useUpdater } from "../../lib/useUpdater";
 import { ASSISTANT_MODELS, assistantStatus, checkAssistant, setAssistantCliPath, setAssistantModel, type AssistantCheck, type AssistantStatus } from "../../lib/api/assistant";
-import { getApiKey, saveApiKey } from "../../lib/api/trading";
 import { useAppTheme, type AppTheme } from "../../lib/appTheme";
 import { useEditorTheme, type EditorTheme } from "../../lib/editorTheme";
 import { useProfile } from "../../lib/profile";
-import { OPEN_CONFLICT_EVENT } from "../sync/SyncBanner";
-import { SyncSection } from "../sync/SyncSection";
+import { CloudSection } from "../sync/CloudSection";
 import "../ui/Modal.css";
 import "./Settings.css";
 
-export type SettingsSection = "profile" | "appearance" | "data" | "sync" | "assistant" | "trading" | "about";
+export type SettingsSection = "profile" | "appearance" | "data" | "cloud" | "assistant" | "about";
 
 interface SectionInfo {
   id: SettingsSection;
@@ -32,9 +30,8 @@ const SECTIONS: SectionInfo[] = [
   { id: "profile", label: "Profil", title: "Profil", lead: "So wirst du in der App angesprochen.", icon: User },
   { id: "appearance", label: "Darstellung", title: "Darstellung", lead: "Hell oder dunkel: für die ganze App und die Schreibfläche in Notizen und Dokumentation.", icon: Palette },
   { id: "data", label: "Daten", title: "Daten und Speicherort", lead: "Wo deine Inhalte liegen.", icon: Database },
-  { id: "sync", label: "Abgleich", title: "Abgleich zwischen Rechnern", lead: "Zuhause und unterwegs mit demselben Stand arbeiten.", icon: RefreshCw },
+  { id: "cloud", label: "Cloud", title: "Cloud-Abgleich", lead: "Alle Rechner arbeiten mit demselben Stand auf dem Server, auch offline.", icon: Cloud },
   { id: "assistant", label: "Assistent", title: "Assistent", lead: "Fragen an deine Daten, beantwortet von einem KI-Modell.", icon: Sparkles },
-  { id: "trading", label: "Trading", title: "Trading", lead: "Kursdaten für Aktien und Krypto.", icon: LineChart },
   { id: "about", label: "Info", title: "Info und Kurzbefehle", lead: "Version und Tastenkombinationen.", icon: Info },
 ];
 
@@ -316,7 +313,7 @@ function DataSection() {
   return (
     <>
       <Group title="Datenbank">
-        <Row label="Speicherort" hint="Alle Aufgaben, Notizen, Seiten, Bilder und Trades liegen in dieser einen Datei.">
+        <Row label="Speicherort" hint="Alle Aufgaben, Notizen, Seiten, Bilder und Diagramme liegen in dieser einen Datei.">
           <div className="st-path">
             <span title={profile.dbPath ?? ""}>{profile.dbPath ?? "—"}</span>
             <button type="button" className="icon-btn" aria-label="Pfad kopieren" title="Pfad kopieren" onClick={() => void copy()}>
@@ -333,7 +330,7 @@ function DataSection() {
         )}
       </Group>
       <Group title="Sicherung">
-        <Row label="Sicherung speichern" hint="Eine Kopie aller Daten als einzelne Datei, zum Beispiel auf einem USB-Stick oder in der Cloud. Der Finnhub-Key ist nicht enthalten.">
+        <Row label="Sicherung speichern" hint="Eine Kopie aller Daten als einzelne Datei, zum Beispiel auf einem USB-Stick oder in der Cloud.">
           <SecondaryButton disabled={busy} onClick={() => void exportNow()}>
             <Download size={14} /> Speichern …
           </SecondaryButton>
@@ -357,27 +354,11 @@ function DataSection() {
       )}
       <Group title="Hinweise">
         <div className="st-note">
-          <p>Die Daten liegen nur auf diesem Rechner und sind nicht verschlüsselt. Für denselben Stand auf einem zweiten Rechner nutze den Bereich „Abgleich“.</p>
-          <p>Vor dem Laden eines fremden Stands und vor dem Wiederherstellen legt die App automatisch eine Sicherung im Datenordner der App an (AppData, Ordner „sicherungen“). Vor dem Aktualisieren einer älteren Datenbank entsteht eine Kopie neben der Datenbankdatei („…vor-update-v…“).</p>
+          <p>Die Daten liegen nur auf diesem Rechner und sind nicht verschlüsselt. Für denselben Stand auf einem zweiten Rechner nutze den Bereich „Cloud“.</p>
+          <p>Vor dem Umstellen auf den Stand des Servers und vor dem Wiederherstellen legt die App automatisch eine Sicherung im Datenordner der App an (AppData, Ordner „sicherungen“). Vor dem Aktualisieren einer älteren Datenbank entsteht eine Kopie neben der Datenbankdatei („…vor-update-v…“).</p>
         </div>
       </Group>
     </>
-  );
-}
-
-function SyncPanel({ onClose }: { onClose: () => void }) {
-  return (
-    <Group>
-      <div className="st-pad">
-        <SyncSection
-          bare
-          onResolve={() => {
-            onClose();
-            window.dispatchEvent(new Event(OPEN_CONFLICT_EVENT));
-          }}
-        />
-      </div>
-    </Group>
   );
 }
 
@@ -505,82 +486,11 @@ function AssistantSection() {
         <div className="st-note">
           <p>Der Assistent liest deine Daten. Aufgaben und Termine anlegen, ändern, abhaken oder löschen kann er nur vorschlagen: es passiert erst, wenn du die Karte im Chat bestätigst. Neue Ordner und Seiten für die Dokumentation legt er ebenfalls erst nach deiner Bestätigung an. Auch Änderungen an bestehenden Seiten zeigt er dir vorab mit hervorgehobenem Neuen und Entfallendem und übernimmt sie erst nach deiner Bestätigung. Notizen ändert er nie, und gelöscht wird nichts.</p>
           <p>Die App gibt Claude Code nur die Werkzeuge des Wissenszentrums (über einen lokalen Server, der nur auf diesem Rechner und nur während einer Antwort erreichbar ist). Dateien, Befehle und das Netz sind für den Assistenten gesperrt, ebenso deine Einstellungen und Erweiterungen von Claude Code. Die Antwort wird nicht als Sitzung auf der Platte gespeichert.</p>
-          <p>Für eine Antwort gehen die dazu nötigen Auszüge deiner Aufgaben, Termine, Notizen und Seiten an Anthropic. Trading und Diagramme bleiben ausgeschlossen.</p>
+          <p>Für eine Antwort gehen die dazu nötigen Auszüge deiner Aufgaben, Termine, Notizen und Seiten an Anthropic. Diagramme bleiben ausgeschlossen.</p>
           <p>Dateien kannst du an eine Nachricht hängen (Büroklammer, Ziehen oder Einfügen). Bilder, PDF, Text- und Word-Dateien liest der Assistent, dafür geht ihr Inhalt an Anthropic; andere Dateien bleiben ungelesen. Ablegen schlägt er als Karte vor: Die Datei liegt dann als Anhang auf der gewählten Seite deiner Dokumentation, in derselben Datenbank wie alles andere (höchstens 25 MB je Datei).</p>
           <p>Auf einem Firmenrechner nutze den Assistenten nur, wenn die IT es für diese Daten erlaubt.</p>
         </div>
       </Group>
-    </>
-  );
-}
-
-function TradingSection() {
-  const [apiKey, setApiKey] = useState("");
-  const [saved, setSaved] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useFlash();
-
-  useEffect(() => {
-    getApiKey()
-      .then((key) => {
-        setApiKey(key);
-        setSaved(key);
-      })
-      .catch((e) => setError(String(e)));
-  }, []);
-
-  const dirty = apiKey.trim() !== saved;
-
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await saveApiKey(apiKey);
-      const clean = apiKey.trim();
-      setSaved(clean);
-      setApiKey(clean);
-      setFlash(clean ? "Key geprüft und gespeichert" : "Key entfernt");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <>
-      <Group title="Kursdaten">
-        <Row label="Finnhub API-Key" hint="Für aktuelle Aktien- und Krypto-Kurse und die Symbolsuche. Der kostenlose Key von finnhub.io reicht." htmlFor="st-finnhub">
-          <input
-            id="st-finnhub"
-            className="field-control"
-            value={apiKey}
-            placeholder="Key von finnhub.io einfügen"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => {
-              setApiKey(e.target.value);
-              setFlash(null);
-            }}
-            onKeyDown={(e) => e.key === "Enter" && dirty && void save()}
-          />
-        </Row>
-        <div className="st-row compact">
-          <span className="st-hint">Der Key bleibt in deiner lokalen Datenbank und wird beim Abgleich nicht in den Ordner geschrieben.</span>
-        </div>
-      </Group>
-      <div className="st-actions">
-        {flash && (
-          <span className="st-flash">
-            <Check size={14} /> {flash}
-          </span>
-        )}
-        <Button disabled={busy || !dirty} onClick={() => void save()}>
-          {busy ? "Prüfe …" : apiKey.trim() ? "Testen und speichern" : "Entfernen"}
-        </Button>
-      </div>
-      {error && <p className="field-error">{error}</p>}
     </>
   );
 }
@@ -631,7 +541,7 @@ function AboutSection() {
         <Logo size={52} />
         <div>
           <strong>Wissenszentrum</strong>
-          <span>{version ? `Version ${version}` : "Dokumentation, Aufgaben, Kalender, Notizen und Trading"}</span>
+          <span>{version ? `Version ${version}` : "Dokumentation, Aufgaben, Kalender, Notizen und Diagramme"}</span>
         </div>
       </div>
       <Group title="Updates">
@@ -755,9 +665,14 @@ export function SettingsModal({ onClose, initial = "profile" }: SettingsModalPro
             {section === "profile" && <ProfileSection />}
             {section === "appearance" && <AppearanceSection />}
             {section === "data" && <DataSection />}
-            {section === "sync" && <SyncPanel onClose={onClose} />}
+            {section === "cloud" && (
+              <Group>
+                <div className="st-pad">
+                  <CloudSection />
+                </div>
+              </Group>
+            )}
             {section === "assistant" && <AssistantSection />}
-            {section === "trading" && <TradingSection />}
             {section === "about" && <AboutSection />}
           </div>
         </div>

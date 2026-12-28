@@ -15,11 +15,9 @@ import {
   Search,
   Settings,
   Sparkles,
-  TrendingUp,
   type LucideIcon,
 } from "lucide-react";
 import { listEvents } from "../../lib/api/events";
-import { loadTradingState } from "../../lib/api/trading";
 import { formatDayMonth, parseDateTime, startOfDay, addDays, toDateTimeStr } from "../../lib/dates";
 import { useDialogs } from "../../lib/dialogs";
 import { isEmptyPage, isFolder, pageTitle } from "../../lib/docs";
@@ -31,12 +29,11 @@ import { requestOpenNote } from "../../lib/notesNav";
 import { requestOpen } from "../../lib/openTarget";
 import { highlight, score, snippet, tokens } from "../../lib/search";
 import type { CalendarEvent } from "../../lib/calendar";
-import type { Trade } from "../../lib/trading";
 import { formatDue } from "../../lib/tasks";
 import { useDocs } from "../../lib/useDocs";
 import { useNotes } from "../../lib/useNotes";
 import { useDiagrams } from "../../lib/useDiagrams";
-import { useSync } from "../../lib/useSync";
+import { useCloud } from "../../lib/useCloud";
 import { useTasks } from "../../lib/useTasks";
 import "./CommandPalette.css";
 
@@ -53,14 +50,12 @@ interface Entry {
 }
 
 /** Reihenfolge der Gruppen im Ergebnis */
-const GROUPS = ["Befehle", "Seiten", "Notizen", "Aufgaben", "Termine", "Trading", "Diagramme"];
+const GROUPS = ["Befehle", "Seiten", "Notizen", "Aufgaben", "Termine", "Diagramme"];
 const PER_GROUP = 5;
 const PER_GROUP_IDLE = 4;
 
 /** Größer als jeder Zeitstempel: damit früher = höher einsortiert werden kann */
 const BIG = 1e9;
-
-const STATUS_LABEL: Record<Trade["status"], string> = { open: "Offene Position", closed: "Geschlossen", order: "Order" };
 
 interface CommandPaletteProps {
   onClose: () => void;
@@ -79,23 +74,19 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
   const { notes } = useNotes();
   const { pages } = useDocs();
   const { diagrams } = useDiagrams();
-  const sync = useSync();
+  const cloud = useCloud();
 
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [trades, setTrades] = useState<Trade[]>([]);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  // Termine (ein Jahr zurück und voraus) und Positionen einmalig laden
+  // Termine (ein Jahr zurück und voraus) einmalig laden
   useEffect(() => {
     let cancelled = false;
     const today = startOfDay(new Date());
     listEvents(toDateTimeStr(addDays(today, -365)), toDateTimeStr(addDays(today, 365)))
       .then((list) => !cancelled && setEvents(list))
-      .catch(() => undefined);
-    loadTradingState()
-      .then((s) => !cancelled && setTrades(s.trades))
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -121,7 +112,6 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       { id: "notes", label: "Notizen", icon: NotebookText, words: "notiz" },
       { id: "docs", label: "Dokumentation", icon: BookOpen, words: "wiki seiten" },
       { id: "assistant", label: "Assistent", icon: Sparkles, words: "ki chat projekte fragen" },
-      { id: "trading", label: "Trading", icon: TrendingUp, words: "vermögen positionen assets depot" },
       { id: "diagrams", label: "Diagramme", icon: Network, words: "organigramm graph zeichnung ablauf netzwerk strategie" },
     ];
     const commands: { title: string; words: string; icon: LucideIcon; hint?: string; run: () => void }[] = [
@@ -138,11 +128,11 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       },
       { title: "Neuer Bucket", words: "erstellen anlegen spalte", icon: FolderPlus, run: () => openNewBucket() },
       { title: "Einstellungen öffnen", words: "optionen profil", icon: Settings, run: () => openSettings() },
-      { title: "Abgleich einrichten", words: "sync onedrive rechner einstellungen", icon: RefreshCw, run: () => openSettings("sync") },
+      { title: "Cloud-Abgleich einrichten", words: "sync cloud server supabase anmelden rechner einstellungen", icon: RefreshCw, run: () => openSettings("cloud") },
       { title: "Seitenleiste ein- oder ausblenden", words: "sidebar menü", icon: PanelLeft, hint: "Strg B", run: onToggleSidebar },
     ];
-    if (sync.status?.enabled) {
-      commands.push({ title: "Jetzt abgleichen", words: "sync onedrive speichern", icon: RefreshCw, run: () => void sync.now() });
+    if (cloud.status?.signedIn && !cloud.status.needsConnect) {
+      commands.push({ title: "Jetzt abgleichen", words: "sync cloud server speichern", icon: RefreshCw, run: () => void cloud.syncNow() });
     }
     for (const c of commands) {
       push({ key: `cmd-${c.title}`, group: "Befehle", icon: c.icon, title: c.title, hint: c.hint, run: go(c.run) }, score(c.title, c.words, terms) * (idle ? 1 : 1.2));
@@ -229,26 +219,6 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       );
     }
 
-    // Positionen (ohne Suche nicht gezeigt, das wäre Lärm)
-    if (!idle) {
-      for (const t of trades) {
-        push(
-          {
-            key: `trade-${t.id}`,
-            group: "Trading",
-            icon: TrendingUp,
-            title: `${t.symbol} · ${t.name}`,
-            sub: STATUS_LABEL[t.status],
-            run: go(() => {
-              navigate("trading");
-              requestOpen({ kind: "trade", id: t.id });
-            }),
-          },
-          score(`${t.symbol} ${t.name}`, `${t.thesis} ${t.assetClass}`, terms),
-        );
-      }
-    }
-
     // Diagramme (auch ihre Elemente)
     for (const s of diagrams) {
       const nodeHit = idle ? undefined : s.nodes.find((n) => score(n.title, "", terms) > 0);
@@ -278,7 +248,7 @@ export function CommandPalette({ onClose, onToggleSidebar }: CommandPaletteProps
       out.push(...rows.slice(0, group === "Befehle" && idle ? 5 : limit));
     }
     return out;
-  }, [terms, idle, pages, notes, tasks, buckets, events, trades, diagrams, sync.status?.enabled, onClose, navigate, openNewTask, openNewBucket, openEditTask, openSettings, onToggleSidebar, sync]);
+  }, [terms, idle, pages, notes, tasks, buckets, events, diagrams, cloud.status?.signedIn, cloud.status?.needsConnect, onClose, navigate, openNewTask, openNewBucket, openEditTask, openSettings, onToggleSidebar, cloud]);
 
   // Auswahl bleibt innerhalb der Liste, springt bei neuer Eingabe nach oben
   useEffect(() => setActive(0), [query]);

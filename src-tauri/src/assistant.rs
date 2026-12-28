@@ -7,9 +7,9 @@
 //! API-Schlüssel und keine Abrechnung über die API: Claude Code ist mit dem Konto der Person angemeldet.
 
 use crate::claude_code::{self, RunSpec};
-use crate::db::Db;
+use crate::db::{self, Db};
 use crate::mcp::{self, McpServer, ToolResult};
-use crate::{chatfiles, docbuild, dochtml, docs, events, files, notes, plans, profile, projects, tasks, trading};
+use crate::{chatfiles, docbuild, dochtml, docs, events, files, notes, plans, profile, projects, tasks};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -119,7 +119,7 @@ pub struct AssistantStatus {
 }
 
 fn configured_path(conn: &Connection) -> String {
-    trading::get_setting(conn, KEY_CLAUDE_PATH).ok().flatten().unwrap_or_default()
+    db::get_setting(conn, KEY_CLAUDE_PATH).ok().flatten().unwrap_or_default()
 }
 
 /// Wo Claude Code liegt und welche Betriebsart gilt. Startet nichts: die Prüfung mit einer Frage macht `assistant_check`.
@@ -127,7 +127,7 @@ fn configured_path(conn: &Connection) -> String {
 pub fn assistant_status(db: State<Db>) -> Result<AssistantStatus, String> {
     let (model, configured) = {
         let conn = db.0.lock().map_err(|_| "Datenbank ist gesperrt.".to_string())?;
-        (model_of(trading::get_setting(&conn, KEY_MODEL)?), configured_path(&conn))
+        (model_of(db::get_setting(&conn, KEY_MODEL)?), configured_path(&conn))
     };
     let found = claude_code::find(Some(&configured));
     Ok(AssistantStatus { model, available: found.is_some(), cli_path: found.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), configured_path: configured })
@@ -139,7 +139,7 @@ pub fn set_assistant_model(db: State<Db>, model: String) -> Result<(), String> {
         return Err("Unbekanntes Modell.".into());
     }
     let conn = db.0.lock().map_err(|_| "Datenbank ist gesperrt.".to_string())?;
-    trading::set_setting(&conn, KEY_MODEL, &model)
+    db::set_setting(&conn, KEY_MODEL, &model)
 }
 
 /// Speichert den Pfad zu Claude Code (leer = automatisch suchen). Ein Pfad muss auf eine Datei zeigen.
@@ -150,7 +150,7 @@ pub fn set_assistant_cli_path(db: State<Db>, path: String) -> Result<(), String>
         return Err("An diesem Pfad liegt keine Datei. Gib den vollen Pfad zu „claude“ an (zum Beispiel C:\\Users\\Name\\.local\\bin\\claude.exe).".into());
     }
     let conn = db.0.lock().map_err(|_| "Datenbank ist gesperrt.".to_string())?;
-    trading::set_setting(&conn, KEY_CLAUDE_PATH, &path)
+    db::set_setting(&conn, KEY_CLAUDE_PATH, &path)
 }
 
 #[derive(Serialize)]
@@ -1170,7 +1170,7 @@ pub async fn assistant_ask(
     CANCEL.store(false, Ordering::SeqCst);
     let (mode, name, project, configured, input) = {
         let conn = db.0.lock().map_err(|_| "Datenbank ist gesperrt.".to_string())?;
-        let mode = model_of(trading::get_setting(&conn, KEY_MODEL)?);
+        let mode = model_of(db::get_setting(&conn, KEY_MODEL)?);
         let name = profile::read_profile(&conn)?.map(|p| p.first_name).unwrap_or_else(|| "dir".to_string());
         // Ein Projekt, das es nicht mehr gibt, gilt als nicht gewählt
         let project = project_id.and_then(|id| projects::get(&conn, id).ok()).map(|p| (project_context(&conn, &p), p.doc_id));

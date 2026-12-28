@@ -2,8 +2,7 @@
 //!
 //! Ein Diagramm ist ein Dokument: Der Editor hält den ganzen Stand im Speicher (so geht Rückgängig) und schickt ihn
 //! beim Speichern in einem Zug. Das Dokument liegt als JSON in `strategies.doc`. Die Tabelle heißt aus historischen
-//! Gründen noch so: Diagramme gingen aus den „Strategien“ hervor, und das Trading-Logbuch verweist weiter auf diese
-//! Zeilen (`trade_journal.strategy_id`). Bestehende Strategien hat die Migration 24 als Diagramme übernommen; die
+//! Gründen noch so: Diagramme gingen aus den „Strategien“ hervor. Bestehende Strategien hat die Migration 24 als Diagramme übernommen; die
 //! alten Tabellen `strategy_nodes` und `strategy_edges` bleiben unberührt als Sicherung liegen.
 //!
 //! `updated_at` ist UTC im Format `YYYY-MM-DD HH:MM:SS` und ändert sich bei jedem Speichern.
