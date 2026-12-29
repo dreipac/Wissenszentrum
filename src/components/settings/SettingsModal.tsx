@@ -12,6 +12,7 @@ import { ASSISTANT_MODELS, assistantStatus, checkAssistant, setAssistantCliPath,
 import { useAppTheme, type AppTheme } from "../../lib/appTheme";
 import { useEditorTheme, type EditorTheme } from "../../lib/editorTheme";
 import { useProfile } from "../../lib/profile";
+import { applyUiScale, readUiScale, UI_SCALES } from "../../lib/uiScale";
 import { CloudSection } from "../sync/CloudSection";
 import "../ui/Modal.css";
 import "./Settings.css";
@@ -203,8 +204,31 @@ function ThemePreview({ theme }: { theme: EditorTheme }) {
 function AppearanceSection() {
   const { theme, setTheme, custom, followApp } = useEditorTheme();
   const app = useAppTheme();
+  const [scale, setScale] = useState(readUiScale);
+  const chooseScale = (percent: number) => {
+    setScale(percent);
+    void applyUiScale(percent);
+  };
   return (
     <>
+      <Group title="Größe">
+        <Row label="Größe der Oberfläche" hint="Gilt nur für diesen Rechner. Strg + 0 geht zu dieser Größe zurück.">
+          <div className="st-scale" role="radiogroup" aria-label="Größe der Oberfläche">
+            {UI_SCALES.map((p) =>
+              scale === p ? (
+                <Button key={p} className="sm" role="radio" aria-checked>
+                  {p} %
+                </Button>
+              ) : (
+                <SecondaryButton key={p} className="sm" role="radio" aria-checked={false} onClick={() => chooseScale(p)}>
+                  {p} %
+                </SecondaryButton>
+              ),
+            )}
+          </div>
+        </Row>
+      </Group>
+
       <Group title="App">
         <div className="st-pad st-theme-block">
           <div className="st-row-text">
