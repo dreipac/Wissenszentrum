@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.10.1 (29.12.2026)
+
+- Linux: Die App gibt es jetzt auch als AppImage (eine Datei, Selbst-Update wie unter Windows), siehe `docs/RELEASE.md`. Das Fenster hat unter Linux abgerundete Ecken und einen Schatten. Ordner, Links und Dateien öffnen sich im Standardprogramm (`xdg-open`).
+
 ## 1.10.0 (29.12.2026)
 
 - Abgleich über einen Server (Supabase) statt über einen Ordner: Der Server ist der einzige gemeinsame Ort. Du arbeitest wie bisher lokal, auch ohne Internet; jede Änderung wird vorgemerkt und gesendet, sobald der Server erreichbar ist (beim Start, jede Minute, kurz nach einer Änderung, beim Zurückkehren ins Fenster und beim Schließen). Geholte Änderungen überschreiben nie etwas, das hier noch nicht gesendet wurde. Anmelden unter Einstellungen → Cloud (E-Mail und Passwort, Konto legst du im Supabase-Dashboard an; die Registrierung ist aus). Beim ersten Verbinden wählst du bei vorhandenen Daten auf beiden Seiten: „Beides zusammenführen“ oder „Stand des Servers übernehmen“ (sichert vorher nach `sicherungen/`). Die Anzeige nennt die Zahl der Einträge auf beiden Seiten und hebt „Beides zusammenführen“ hervor, wenn dieser Rechner mehr hat.
@@ -8,10 +12,6 @@
 - Zugang zum Server: Adresse und öffentlicher Schlüssel stehen nicht im Code, sondern als GitHub-Secrets (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`), siehe `docs/RELEASE.md`. Das Schema des Servers liegt unter `supabase/` im Repository.
 - Server: Die vier Hilfsfunktionen des Abgleichs sind von außen nicht mehr aufrufbar.
 - Trading entfernt: Die Ansicht, die Positionen, Orders, Guthaben, Edelmetalle, Kurse (Finnhub), das Logbuch, die Regeln in Diagrammen und die Checkliste bei „Neue Position“ gibt es nicht mehr. Diagramme bleiben; das Handelssymbol an Elementen und der Kasten „Regeln fürs nächste Mal“ entfallen. Neue Datenbankversion 26 (mit automatischer Sicherung vorher) löscht die Trading-Daten unwiderruflich; wer sie braucht, nimmt die Sicherung `….vor-update-v25.db` neben der Datenbank. Auf allen Rechnern muss dieselbe oder eine neuere Version der App laufen. Die Handy-App-Vorarbeiten (`mobile/`) sind ebenfalls entfernt.
-
-## Unveröffentlicht
-
-- Linux: Die App gibt es jetzt auch als AppImage (eine Datei, Selbst-Update wie unter Windows), siehe `docs/RELEASE.md`. Ordner, Links und Dateien öffnen sich unter Linux im Standardprogramm (`xdg-open`).
 
 ## 1.9.0 (16.12.2026)
 
