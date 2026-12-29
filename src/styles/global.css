@@ -12,23 +12,38 @@ body,
   overflow: hidden;
 }
 
-/* Linux: transparentes Fenster mit abgerundeten Ecken (siehe lib/windowShape.ts) */
+/*
+ * Linux: transparentes Fenster, die Oberfläche zeichnet Rundung und Schatten selbst (siehe lib/windowShape.ts).
+ * Der Rand um den Körper (padding von html) bleibt durchsichtig und nimmt den Schatten auf. Der Körper ist ein eigener
+ * Block (transform), damit auch Dialoge mit position: fixed in der Rundung bleiben und sie nicht überdecken.
+ */
 html.rounded-window:root {
   background-color: transparent !important;
+  padding: 28px;
 }
 
 html.rounded-window body {
-  background-color: transparent;
-}
-
-html.rounded-window #root {
   background-color: var(--bg-app);
   border-radius: 12px;
   overflow: hidden;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.07),
+    0 8px 22px rgba(0, 0, 0, 0.4);
+  transform: translateZ(0);
 }
 
-html.rounded-window.window-flat #root {
+html.rounded-window .app-shell {
+  height: 100%;
+}
+
+/* Maximiert oder im Vollbild: kein Rand, keine Rundung, kein Schatten */
+html.rounded-window.window-flat:root {
+  padding: 0;
+}
+
+html.rounded-window.window-flat body {
   border-radius: 0;
+  box-shadow: none;
 }
 
 h1,
