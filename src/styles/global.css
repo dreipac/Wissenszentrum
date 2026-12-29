@@ -18,7 +18,8 @@ body,
  * Block (transform), damit auch Dialoge mit position: fixed in der Rundung bleiben und sie nicht überdecken.
  */
 html.rounded-window:root {
-  background-color: transparent !important;
+  /* Nicht ganz „transparent“: Sonst gibt der Hintergrund von body an die ganze Fläche weiter und der Rand wäre dunkel gefüllt */
+  background-color: rgba(0, 0, 0, 0.004) !important;
   padding: 28px;
 }
 
