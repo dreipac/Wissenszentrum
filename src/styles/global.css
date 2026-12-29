@@ -12,6 +12,25 @@ body,
   overflow: hidden;
 }
 
+/* Linux: transparentes Fenster mit abgerundeten Ecken (siehe lib/windowShape.ts) */
+html.rounded-window:root {
+  background-color: transparent !important;
+}
+
+html.rounded-window body {
+  background-color: transparent;
+}
+
+html.rounded-window #root {
+  background-color: var(--bg-app);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+html.rounded-window.window-flat #root {
+  border-radius: 0;
+}
+
 h1,
 h2,
 h3,
