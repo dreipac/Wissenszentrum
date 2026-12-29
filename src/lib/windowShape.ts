@@ -1,4 +1,3 @@
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 /**
@@ -22,19 +21,4 @@ export function setupWindowShape(): void {
   };
   void update();
   void win.onResized(() => void update());
-}
-
-/**
- * Unter Linux zoomt Strg + Mausrad (und Strg + Plus/Minus) die ganze Oberfläche, und es gibt keinen Weg zurück.
- * Strg + 0 setzt die Größe zurück, wie im Browser.
- */
-export function setupZoomReset(): void {
-  if (!/Linux/.test(navigator.userAgent) || /Android/.test(navigator.userAgent)) return;
-  if (!("__TAURI_INTERNALS__" in window)) return;
-  window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "0" || e.code === "Numpad0")) {
-      e.preventDefault();
-      void getCurrentWebview().setZoom(1);
-    }
-  });
 }

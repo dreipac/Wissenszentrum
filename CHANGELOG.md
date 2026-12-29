@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Größe der Oberfläche: Unter Einstellungen → Darstellung lässt sie sich je Rechner einstellen (90 bis 150 %). Strg + 0 geht zu dieser Größe zurück, auch wenn man mit Strg + Mausrad gezoomt hat (Linux).
+
 ## 1.10.1 (29.12.2026)
 
 - Linux: Die App gibt es jetzt auch als AppImage (eine Datei, Selbst-Update wie unter Windows), siehe `docs/RELEASE.md`. Das Fenster hat unter Linux abgerundete Ecken und einen Schatten. Ordner, Links und Dateien öffnen sich im Standardprogramm (`xdg-open`).
