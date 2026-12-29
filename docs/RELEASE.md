@@ -84,15 +84,32 @@ Optionen: `--dry-run` (nichts verändern), `--yes` (ohne Rückfrage), `--skip-ch
    git tag v1.4.0
    git push origin main v1.4.0
    ```
-4. Der Workflow **Release** prüft, ob Tag und Version übereinstimmen, testet das Backend, baut den Installer und lädt hoch:
-   - `Wissenszentrum_1.4.0_x64-setup.exe` (Installer)
-   - `…-setup.exe.sig` (Signatur des Updates)
-   - `latest.json` (Beschreibung, die der Updater abruft)
+4. Der Workflow **Release** prüft, ob Tag und Version übereinstimmen, testet das Backend, baut den Installer und lädt hoch. Der Windows-Lauf kommt zuerst, danach läuft der Linux-Lauf (`needs: release`, damit nicht beide gleichzeitig den Entwurf anlegen):
+   - `Wissenszentrum_1.4.0_x64-setup.exe` und `…-setup.exe.sig` (Windows-Installer und Signatur des Updates)
+   - `Wissenszentrum_1.4.0_amd64.AppImage` und `….AppImage.sig` (Linux)
+   - `latest.json` (Beschreibung, die der Updater abruft; enthält beide Plattformen)
 5. Das Release erscheint auf GitHub als **Entwurf**. Den Installer herunterladen, auf einem sauberen Windows-Konto installieren und kurz ausprobieren. Danach *Publish release*.
 
 Der Installer aus dem Release funktioniert auch ohne Updater: Wer die automatische Suche ausgeschaltet hat oder offline arbeitet, lädt ihn von der Release-Seite und startet ihn über die bestehende Installation hinweg (gleiche Kennung, die Daten bleiben erhalten).
 
 Erst mit dem Veröffentlichen sehen installierte Apps das Update, denn der Updater liest `https://github.com/dreipac/Wissenszentrum/releases/latest/download/latest.json` und das gilt nur für veröffentlichte Releases.
+
+## Linux (AppImage)
+
+Das AppImage ist eine einzelne Datei, die auf den meisten Distributionen läuft (auch Arch). Die App aktualisiert sich selbst: Sie ersetzt die Datei, aus der sie gestartet wurde.
+
+Installieren (einmal):
+
+```bash
+sudo pacman -S fuse2            # Arch; andere Distributionen: libfuse2
+chmod +x Wissenszentrum_*_amd64.AppImage
+./Wissenszentrum_*_amd64.AppImage
+```
+
+- Die Datei an einen festen Ort legen (z. B. `~/Anwendungen/`), denn dort ersetzt sich die App beim Update selbst. Ein Eintrag im Anwendungsmenü entsteht nicht von selbst (`.desktop`-Datei von Hand oder AppImageLauncher).
+- Zeigt das Fenster nichts oder stürzt es ab (kommt auf Arch mit neuer Grafikbibliothek vor), mit `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Wissenszentrum_….AppImage` starten.
+- Gebaut wird auf Ubuntu 22.04 (`libwebkit2gtk-4.1`). Die Prüfung `check-linux` in `ci.yml` testet bei jedem Pull Request auch unter Linux.
+- Protokoll: `~/.local/share/com.armin.wissenszentrum/logs`, die Anmeldung der Cloud liegt als Datei `cloud-session.json` (nur für dich lesbar) im Datenordner der App.
 
 ## Vor jedem Release prüfen
 
@@ -100,6 +117,7 @@ Erst mit dem Veröffentlichen sehen installierte Apps das Update, denn der Updat
 - [ ] Sicherung speichern und wiederherstellen (Einstellungen → Daten).
 - [ ] *Einstellungen → Info → Nach Updates suchen* von der **vorigen** Version aus: Das Update wird gefunden, geladen und installiert.
 - [ ] Installation auf einem Windows-Konto ohne die Entwicklungswerkzeuge (WebView2 wird bei Bedarf vom Installer nachgeladen).
+- [ ] Das AppImage herunterladen, starten und von der **vorigen** Version aus „Nach Updates suchen“ prüfen (Linux).
 
 ## Neue Migration (Schema ändern)
 

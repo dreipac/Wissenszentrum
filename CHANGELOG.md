@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.10.1 (29.12.2026)
+
+- Linux: Die App gibt es jetzt auch als AppImage (eine Datei, Selbst-Update wie unter Windows), siehe `docs/RELEASE.md`. Das Fenster hat unter Linux abgerundete Ecken und einen Schatten. Ordner, Links und Dateien öffnen sich im Standardprogramm (`xdg-open`).
+
 ## 1.10.0 (29.12.2026)
 
 - Abgleich über einen Server (Supabase) statt über einen Ordner: Der Server ist der einzige gemeinsame Ort. Du arbeitest wie bisher lokal, auch ohne Internet; jede Änderung wird vorgemerkt und gesendet, sobald der Server erreichbar ist (beim Start, jede Minute, kurz nach einer Änderung, beim Zurückkehren ins Fenster und beim Schließen). Geholte Änderungen überschreiben nie etwas, das hier noch nicht gesendet wurde. Anmelden unter Einstellungen → Cloud (E-Mail und Passwort, Konto legst du im Supabase-Dashboard an; die Registrierung ist aus). Beim ersten Verbinden wählst du bei vorhandenen Daten auf beiden Seiten: „Beides zusammenführen“ oder „Stand des Servers übernehmen“ (sichert vorher nach `sicherungen/`). Die Anzeige nennt die Zahl der Einträge auf beiden Seiten und hebt „Beides zusammenführen“ hervor, wenn dieser Rechner mehr hat.

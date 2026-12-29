@@ -1,6 +1,6 @@
 # Wissenszentrum
 
-Desktop-App für Windows: Dokumentation, Aufgaben, Kalender, Notizen und Diagramme an einem Ort, dazu ein KI-Assistent, der Vorschläge macht und erst nach Bestätigung etwas ändert. Alle Daten liegen in einer lokalen SQLite-Datei; zwischen Rechnern gleicht die App über einen Supabase-Server ab (Anmeldung unter Einstellungen → Cloud); sie arbeitet auch offline weiter und sendet die Änderungen später.
+Desktop-App für Windows und Linux (AppImage): Dokumentation, Aufgaben, Kalender, Notizen und Diagramme an einem Ort, dazu ein KI-Assistent, der Vorschläge macht und erst nach Bestätigung etwas ändert. Alle Daten liegen in einer lokalen SQLite-Datei; zwischen Rechnern gleicht die App über einen Supabase-Server ab (Anmeldung unter Einstellungen → Cloud); sie arbeitet auch offline weiter und sendet die Änderungen später.
 
 **Stack:** Tauri 2 (Rust) · React 19 · TypeScript · Vite · TipTap · SQLite (`rusqlite`)
 

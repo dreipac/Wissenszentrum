@@ -127,6 +127,10 @@ fn command(program: &Path) -> Command {
     let mut cmd = Command::new(program);
     // Nichts über die API abrechnen lassen und Claude Code nicht mitten im Lauf aktualisieren
     cmd.env_remove("ANTHROPIC_API_KEY").env_remove("ANTHROPIC_AUTH_TOKEN").env("DISABLE_AUTOUPDATER", "1");
+    // Aus einem AppImage heraus dürfen dessen Bibliotheken nicht in das fremde Programm gelangen
+    if std::env::var_os("APPIMAGE").is_some() {
+        cmd.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
+    }
     // Kein Konsolenfenster aufblitzen lassen
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);

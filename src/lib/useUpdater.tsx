@@ -97,7 +97,7 @@ export function UpdaterProvider({ children }: { children: ReactNode }) {
           if (total > 0) setState({ kind: "downloading", version: found.version, percent: Math.min(100, Math.round((received / total) * 100)) });
         }
       });
-      // Unter Windows beendet der Installer die App meist selbst; sonst von Hand neu starten
+      // Unter Windows beendet der Installer die App meist selbst; unter Linux ist die AppImage-Datei ersetzt und die App startet neu
       await relaunchApp();
     } catch (e) {
       setState({ kind: "error", message: `Das Update konnte nicht installiert werden. ${describe(e)}` });
