@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 1.10.2 (30.12.2026)
 
 - Größe der Oberfläche: Unter Einstellungen → Darstellung lässt sie sich je Rechner einstellen (90 bis 150 %). Strg + 0 geht zu dieser Größe zurück, auch wenn man mit Strg + Mausrad gezoomt hat (Linux).
 
