@@ -140,16 +140,30 @@ fn complete_onboarding(db: State<Db>, info: State<AppInfo>, first_name: String, 
 
 // --- Protokoll ----------------------------------------------------------------
 
-/// Öffnet den Ordner mit den Protokolldateien im Explorer.
+/// Öffnet eine Datei, einen Ordner oder eine Adresse mit dem Standardprogramm des Systems.
+fn open_with_system(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut cmd = std::process::Command::new("xdg-open");
+        // Aus einem AppImage heraus würden die mitgelieferten Bibliotheken auch das fremde Programm erreichen und es stören
+        if std::env::var_os("APPIMAGE").is_some() {
+            cmd.env_remove("LD_LIBRARY_PATH").env_remove("LD_PRELOAD");
+        }
+        cmd
+    };
+    cmd.arg(target).spawn().map(|_| ())
+}
+
+/// Öffnet den Ordner mit den Protokolldateien im Dateimanager.
 #[tauri::command]
 fn open_log_folder(app: AppHandle) -> Result<(), String> {
     let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("Der Protokollordner konnte nicht angelegt werden: {e}"))?;
-    std::process::Command::new("explorer")
-        .arg(&dir)
-        .spawn()
-        .map_err(|e| format!("Der Ordner konnte nicht geöffnet werden: {e}"))?;
-    Ok(())
+    open_with_system(&dir).map_err(|e| format!("Der Ordner konnte nicht geöffnet werden: {e}"))
 }
 
 /// Seite mit den Installern, für Rechner ohne automatische Updates. Fest eingebaut, damit der Aufruf nichts anderes öffnen kann.
@@ -158,11 +172,7 @@ const DOWNLOAD_PAGE: &str = "https://github.com/dreipac/Wissenszentrum/releases/
 /// Öffnet die Download-Seite im Standardbrowser. Die App selbst baut dabei keine Verbindung auf.
 #[tauri::command]
 fn open_download_page() -> Result<(), String> {
-    std::process::Command::new("explorer")
-        .arg(DOWNLOAD_PAGE)
-        .spawn()
-        .map_err(|e| format!("Der Browser konnte nicht geöffnet werden: {e}"))?;
-    Ok(())
+    open_with_system(DOWNLOAD_PAGE).map_err(|e| format!("Der Browser konnte nicht geöffnet werden: {e}"))
 }
 
 /// Öffnet eine Adresse aus einem Verweis im Standardprogramm (Browser oder Mail). Nur Web- und E-Mail-Adressen: alles
@@ -170,11 +180,7 @@ fn open_download_page() -> Result<(), String> {
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
     let url = diagrams::check_url(&url)?;
-    std::process::Command::new("explorer")
-        .arg(&url)
-        .spawn()
-        .map_err(|e| format!("Der Link konnte nicht geöffnet werden: {e}"))?;
-    Ok(())
+    open_with_system(&url).map_err(|e| format!("Der Link konnte nicht geöffnet werden: {e}"))
 }
 
 /// Schreibt einen unerwarteten Fehler samt Ort ins Protokoll, bevor das Programm endet (im Release bricht ein Panic ab).
@@ -463,11 +469,7 @@ fn open_attachment(db: State<Db>, watches: State<files::Watches>, id: i64) -> Re
             path
         }
     };
-    #[cfg(windows)]
-    let result = std::process::Command::new("explorer.exe").arg(&path).spawn();
-    #[cfg(not(windows))]
-    let result = std::process::Command::new("xdg-open").arg(&path).spawn();
-    result.map(|_| ()).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}"))
+    open_with_system(&path).map_err(|e| format!("Die Datei konnte nicht geöffnet werden: {e}"))
 }
 
 /// Übernimmt Änderungen an geöffneten Anhängen in die Datenbank und meldet sie der Oberfläche

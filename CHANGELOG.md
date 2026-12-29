@@ -9,6 +9,10 @@
 - Server: Die vier Hilfsfunktionen des Abgleichs sind von außen nicht mehr aufrufbar.
 - Trading entfernt: Die Ansicht, die Positionen, Orders, Guthaben, Edelmetalle, Kurse (Finnhub), das Logbuch, die Regeln in Diagrammen und die Checkliste bei „Neue Position“ gibt es nicht mehr. Diagramme bleiben; das Handelssymbol an Elementen und der Kasten „Regeln fürs nächste Mal“ entfallen. Neue Datenbankversion 26 (mit automatischer Sicherung vorher) löscht die Trading-Daten unwiderruflich; wer sie braucht, nimmt die Sicherung `….vor-update-v25.db` neben der Datenbank. Auf allen Rechnern muss dieselbe oder eine neuere Version der App laufen. Die Handy-App-Vorarbeiten (`mobile/`) sind ebenfalls entfernt.
 
+## Unveröffentlicht
+
+- Linux: Die App gibt es jetzt auch als AppImage (eine Datei, Selbst-Update wie unter Windows), siehe `docs/RELEASE.md`. Ordner, Links und Dateien öffnen sich unter Linux im Standardprogramm (`xdg-open`).
+
 ## 1.9.0 (16.12.2026)
 
 - Nicht synchronisieren: Diagramme, Seiten und Ordner lassen sich auf diesem Rechner behalten. Beim Anlegen gibt es im Dialog den Schalter „Nicht synchronisieren“, später stellst du es bei Seiten und Ordnern im Menü („Nicht synchronisieren …“, „Wieder synchronisieren …“) und bei Diagrammen im Bearbeiten-Dialog um. Solche Einträge verlassen den Rechner nie, zählen nicht als Änderung und bleiben erhalten, wenn ein Stand von einem anderen Rechner geladen wird. Bilder und Anhänge, die nur sie brauchen, bleiben ebenfalls hier. Ein Symbol (durchgestrichene Wolke) im Baum, in Ordnern, in der Diagrammliste und im Kopf zeigt sie an.

@@ -355,7 +355,7 @@ function DataSection() {
       <Group title="Hinweise">
         <div className="st-note">
           <p>Die Daten liegen nur auf diesem Rechner und sind nicht verschlüsselt. Für denselben Stand auf einem zweiten Rechner nutze den Bereich „Cloud“.</p>
-          <p>Vor dem Umstellen auf den Stand des Servers und vor dem Wiederherstellen legt die App automatisch eine Sicherung im Datenordner der App an (AppData, Ordner „sicherungen“). Vor dem Aktualisieren einer älteren Datenbank entsteht eine Kopie neben der Datenbankdatei („…vor-update-v…“).</p>
+          <p>Vor dem Umstellen auf den Stand des Servers und vor dem Wiederherstellen legt die App automatisch eine Sicherung im Datenordner der App an (Ordner „sicherungen“). Vor dem Aktualisieren einer älteren Datenbank entsteht eine Kopie neben der Datenbankdatei („…vor-update-v…“).</p>
         </div>
       </Group>
     </>

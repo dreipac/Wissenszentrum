@@ -1,6 +1,6 @@
 name: Release
 
-# Ein Tag wie v1.4.0 baut den Installer, signiert das Update und legt ein Release als Entwurf an.
+# Ein Tag wie v1.4.0 baut den Windows-Installer und das Linux-AppImage, signiert die Updates und legt ein Release als Entwurf an.
 # Ablauf und nötige Secrets: docs/RELEASE.md
 
 on:
@@ -94,3 +94,59 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ steps.signing.outputs.args }}
+
+  # Linux (AppImage mit Selbst-Update). Läuft nach Windows, damit beide Läufe nicht gleichzeitig den Entwurf und latest.json anlegen.
+  linux:
+    needs: release
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Signierschlüssel für Updates vorhanden?
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Das Secret TAURI_SIGNING_PRIVATE_KEY fehlt (siehe docs/RELEASE.md)."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Systembibliotheken installieren
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev patchelf xdg-utils
+
+      - name: Version und Tag vergleichen
+        run: node scripts/version.mjs --tag ${{ github.ref_name }}
+
+      - name: Abhängigkeiten installieren
+        run: npm ci
+
+      - name: Backend testen
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          WZ_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          WZ_SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Wissenszentrum ${{ github.ref_name }}
+          releaseBody: Änderungen siehe CHANGELOG.md. Der Installer aktualisiert eine vorhandene Installation.
+          releaseDraft: true
+          prerelease: false
+          args: --bundles appimage
