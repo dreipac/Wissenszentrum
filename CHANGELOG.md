@@ -1,6 +1,6 @@
 # Änderungen
 
-## Unveröffentlicht
+## 1.10.3 (31.12.2026)
 
 - Neues Logo (aufgeschlagenes Buch in Blau und Türkis) in der App, als Programmsymbol, Favicon, im Installer und für die Dateien unter `branding/`.
 
