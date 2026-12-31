@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.10.3 (31.12.2026)
+
+- Neues Logo (aufgeschlagenes Buch in Blau und Türkis) in der App, als Programmsymbol, Favicon, im Installer und für die Dateien unter `branding/`.
+
 ## 1.10.2 (30.12.2026)
 
 - Größe der Oberfläche: Unter Einstellungen → Darstellung lässt sie sich je Rechner einstellen (90 bis 150 %). Strg + 0 geht zu dieser Größe zurück, auch wenn man mit Strg + Mausrad gezoomt hat (Linux).
